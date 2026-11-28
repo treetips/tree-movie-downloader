@@ -23,9 +23,20 @@ pub(crate) struct VideoPreview {
 
 impl VideoPreview {
     pub(crate) fn from_item(item: &QueueItem, size: PreviewSize) -> Option<Self> {
-        let title = item.title()?;
-        let title = SharedString::from(title.as_ref());
         let url = SharedString::from(item.url().as_ref());
+        let Some(title) = item.title() else {
+            if size == PreviewSize::Row {
+                return None;
+            }
+            let title = SharedString::from(display_url(item.url().as_ref()));
+            return Some(Self {
+                title,
+                url,
+                size,
+                show_url: false,
+            });
+        };
+        let title = SharedString::from(title.as_ref());
         let show_url = size == PreviewSize::Row;
         Some(Self {
             title,

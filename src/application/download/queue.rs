@@ -161,22 +161,12 @@ impl QueueItem {
         }
     }
 
-    pub fn title(&self) -> Option<Arc<str>> {
-        if !matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
-            return None;
+    pub fn title(&self) -> Option<&Arc<str>> {
+        if matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
+            self.title.as_ref()
+        } else {
+            None
         }
-        if let Some(title) = self.title.as_ref() {
-            return Some(title.clone());
-        }
-        if self.status == ItemStatus::Skipped {
-            return self
-                .output_path
-                .as_deref()
-                .map(Path::new)
-                .and_then(|path| path.file_stem())
-                .map(|stem| Arc::from(stem.to_string_lossy().as_ref()));
-        }
-        None
     }
 
     pub(crate) fn thumbnail_url(&self) -> Option<&str> {
@@ -1119,6 +1109,11 @@ impl Queue {
         item.eta = None;
         item.error = None;
         item.output_path = Some(path.into());
+        if item.title.is_none() {
+            item.title = Path::new(path)
+                .file_stem()
+                .map(|stem| Arc::from(stem.to_string_lossy().as_ref()));
+        }
         item.downloaded = UNKNOWN_PROGRESS.into();
         item.total = UNKNOWN_PROGRESS.into();
         let site = item.site;

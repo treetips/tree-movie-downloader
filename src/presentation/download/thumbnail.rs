@@ -1,4 +1,7 @@
 //! ドメインのサムネイルデータを GPUI 画像へ変換する。
+//!
+//! 描画側のサムネイル表示は廃止済みだが、取得とデータ保持は残しているため、
+//! 画像変換の型だけが残っている。
 
 use std::sync::Arc;
 
@@ -6,7 +9,8 @@ use gpui_kit::{Image, ImageFormat};
 
 use crate::domain::download::{ThumbnailData, ThumbnailFormat};
 
-/// 一覧表示用の縮小画像と、ホバー時に原寸で表示する元画像を保持する。
+/// 取得したサムネイルを描画用の画像データとして保持する。
+/// 表示は廃止済みのため、現在は参照されていない。
 #[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) struct Thumbnail {
