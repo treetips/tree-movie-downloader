@@ -1008,10 +1008,13 @@ impl AppView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_batch_page(
         &self,
         total: usize,
         completed: usize,
+        failed: usize,
+        skipped: usize,
         overall: f32,
         empty: bool,
         finished: bool,
@@ -1021,10 +1024,9 @@ impl AppView {
             .size_full()
             .child(self.render_toolbar(empty, cx))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_queue(total, completed, overall, finished, cx)),
+                div().flex_1().min_h_0().child(
+                    self.render_queue(total, completed, failed, skipped, overall, finished, cx),
+                ),
             )
     }
 
@@ -1868,10 +1870,13 @@ impl AppView {
             .on_click(cx.listener(|this, _, window, cx| this.open_add_urls_dialog(window, cx)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_queue(
         &self,
         total: usize,
         completed: usize,
+        failed: usize,
+        skipped: usize,
         overall: f32,
         finished: bool,
         cx: &mut Context<Self>,
@@ -1926,6 +1931,17 @@ impl AppView {
                         div().flex_1().min_w_0().child(
                             gpui_kit::component::progress::Progress::new("queue-overall")
                                 .value(overall)
+                                .color(if finished {
+                                    if failed > 0 {
+                                        cx.theme().danger
+                                    } else if skipped == total {
+                                        cx.theme().warning
+                                    } else {
+                                        cx.theme().success
+                                    }
+                                } else {
+                                    cx.theme().primary
+                                })
                                 .small(),
                         ),
                     )
@@ -2123,13 +2139,14 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (total, completed, failed, overall, active_count, active_url, finished) = {
+        let (total, completed, failed, skipped, overall, active_count, active_url, finished) = {
             let model = self.queue.read(cx);
             let active = model.active_item();
             (
                 model.items().len(),
                 model.completed_count(),
                 model.failed_count(),
+                model.skipped_count(),
                 model.overall_progress(),
                 model.active_count(),
                 active.map(|item| SharedString::from(item.url().as_ref())),
@@ -2146,7 +2163,9 @@ impl Render for AppView {
 
         let page_content: AnyElement = match page {
             Page::Batch => self
-                .render_batch_page(total, completed, overall, empty, finished, cx)
+                .render_batch_page(
+                    total, completed, failed, skipped, overall, empty, finished, cx,
+                )
                 .into_any_element(),
             Page::Quick => self.render_quick_page(cx),
             Page::Settings => {

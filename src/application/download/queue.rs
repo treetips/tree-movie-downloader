@@ -1,6 +1,7 @@
 //! ダウンロードキューの状態と状態遷移。
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Local;
@@ -160,12 +161,22 @@ impl QueueItem {
         }
     }
 
-    pub fn title(&self) -> Option<&Arc<str>> {
-        if matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
-            self.title.as_ref()
-        } else {
-            None
+    pub fn title(&self) -> Option<Arc<str>> {
+        if !matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
+            return None;
         }
+        if let Some(title) = self.title.as_ref() {
+            return Some(title.clone());
+        }
+        if self.status == ItemStatus::Skipped {
+            return self
+                .output_path
+                .as_deref()
+                .map(Path::new)
+                .and_then(|path| path.file_stem())
+                .map(|stem| Arc::from(stem.to_string_lossy().as_ref()));
+        }
+        None
     }
 
     pub(crate) fn thumbnail_url(&self) -> Option<&str> {
@@ -620,6 +631,13 @@ impl Queue {
         self.items
             .iter()
             .filter(|item| item.status == ItemStatus::Failed)
+            .count()
+    }
+
+    pub fn skipped_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.status == ItemStatus::Skipped)
             .count()
     }
 
@@ -1216,6 +1234,23 @@ mod tests {
 
         let item = model.items().last().unwrap();
         assert_eq!(item.title().unwrap().as_ref(), "動画タイトル");
+    }
+
+    #[test]
+    fn skipped_item_without_title_uses_the_file_name_without_extension() {
+        let mut model = Queue::new(default_downloads_dir());
+        model.add_urls_with(
+            "https://example.com/video",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            &default_downloads_dir(),
+        );
+        let id = model.items().last().unwrap().id();
+        model.skip_already_downloaded(id, "/tmp/downloads/example [abc123].mp4");
+
+        let item = model.items().last().unwrap();
+        assert_eq!(item.title().unwrap().as_ref(), "example [abc123]");
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui_kit::{Image, ImageFormat};
 use crate::domain::download::{ThumbnailData, ThumbnailFormat};
 
 /// 一覧表示用の縮小画像と、ホバー時に原寸で表示する元画像を保持する。
+#[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) struct Thumbnail {
     preview: Arc<Image>,
@@ -15,6 +16,7 @@ pub(crate) struct Thumbnail {
     height: u32,
 }
 
+#[allow(dead_code)]
 impl Thumbnail {
     pub(crate) fn from_data(data: &ThumbnailData) -> Self {
         Self {
