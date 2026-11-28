@@ -2,51 +2,35 @@
 
 use std::io::{Cursor, Read};
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui_kit::{Image, ImageFormat};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+
+use crate::application::download::engine::ThumbnailLoader;
+use crate::domain::download::{ThumbnailData, ThumbnailFormat};
+
+pub(crate) struct HttpThumbnailLoader;
+
+impl HttpThumbnailLoader {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
+impl ThumbnailLoader for HttpThumbnailLoader {
+    fn load(&self, url: &str) -> Result<ThumbnailData, String> {
+        load_thumbnail(url)
+    }
+}
 
 const MAX_THUMBNAIL_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_SOURCE_DIMENSION: u32 = 4096;
 const MAX_SOURCE_ALLOCATION: u64 = 64 * 1024 * 1024;
 const THUMBNAIL_MAX_DIMENSION: u32 = 256;
 
-/// 一覧表示用の縮小画像と、ホバー時に原寸で表示する元画像を保持する。
-#[derive(Clone)]
-pub(crate) struct Thumbnail {
-    preview: Arc<Image>,
-    full: Arc<Image>,
-    width: u32,
-    height: u32,
-}
-
-impl Thumbnail {
-    pub(crate) fn new(preview: Arc<Image>, full: Arc<Image>, width: u32, height: u32) -> Self {
-        Self {
-            preview,
-            full,
-            width,
-            height,
-        }
-    }
-
-    pub(crate) fn preview(&self) -> Arc<Image> {
-        self.preview.clone()
-    }
-
-    pub(crate) fn full(&self) -> Arc<Image> {
-        self.full.clone()
-    }
-
-    pub(crate) fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-}
-
 /// サムネイルを取得し、一覧用の縮小画像と元画像を用意する。
-pub(crate) fn load_thumbnail(url: &str) -> Result<Thumbnail, String> {
+pub(crate) fn load_thumbnail(url: &str) -> Result<ThumbnailData, String> {
     validate_thumbnail_url(url)?;
     let response = thumbnail_agent()
         .get(url)
@@ -179,13 +163,13 @@ fn is_public_address(address: IpAddr) -> bool {
     }
 }
 
-fn thumbnail_from_bytes(bytes: Vec<u8>) -> Result<Thumbnail, String> {
+fn thumbnail_from_bytes(bytes: Vec<u8>) -> Result<ThumbnailData, String> {
     if bytes.len() as u64 > MAX_THUMBNAIL_BYTES {
         return Err("サムネイルのサイズが5MBを超えています。".into());
     }
     let source_format = image::guess_format(&bytes)
         .map_err(|error| format!("サムネイルの形式を判定できません: {error}"))?;
-    let full_format = gpui_image_format(source_format)
+    let full_format = thumbnail_format(source_format)
         .ok_or_else(|| "サムネイルの画像形式に対応していません。".to_string())?;
 
     let mut reader = image::ImageReader::new(Cursor::new(bytes.as_slice()))
@@ -213,21 +197,26 @@ fn thumbnail_from_bytes(bytes: Vec<u8>) -> Result<Thumbnail, String> {
     resized
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|error| format!("サムネイルをPNGへ変換できません: {error}"))?;
-    let preview = Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner()));
-    let full = Arc::new(Image::from_bytes(full_format, bytes));
-    Ok(Thumbnail::new(preview, full, width, height))
+    Ok(ThumbnailData {
+        preview: png.into_inner(),
+        preview_format: ThumbnailFormat::Png,
+        full: bytes,
+        format: full_format,
+        width,
+        height,
+    })
 }
 
-fn gpui_image_format(format: image::ImageFormat) -> Option<ImageFormat> {
+fn thumbnail_format(format: image::ImageFormat) -> Option<ThumbnailFormat> {
     match format {
-        image::ImageFormat::Png => Some(ImageFormat::Png),
-        image::ImageFormat::Jpeg => Some(ImageFormat::Jpeg),
-        image::ImageFormat::WebP => Some(ImageFormat::Webp),
-        image::ImageFormat::Gif => Some(ImageFormat::Gif),
-        image::ImageFormat::Bmp => Some(ImageFormat::Bmp),
-        image::ImageFormat::Tiff => Some(ImageFormat::Tiff),
-        image::ImageFormat::Ico => Some(ImageFormat::Ico),
-        image::ImageFormat::Pnm => Some(ImageFormat::Pnm),
+        image::ImageFormat::Png => Some(ThumbnailFormat::Png),
+        image::ImageFormat::Jpeg => Some(ThumbnailFormat::Jpeg),
+        image::ImageFormat::WebP => Some(ThumbnailFormat::Webp),
+        image::ImageFormat::Gif => Some(ThumbnailFormat::Gif),
+        image::ImageFormat::Bmp => Some(ThumbnailFormat::Bmp),
+        image::ImageFormat::Tiff => Some(ThumbnailFormat::Tiff),
+        image::ImageFormat::Ico => Some(ThumbnailFormat::Ico),
+        image::ImageFormat::Pnm => Some(ThumbnailFormat::Pnm),
         _ => None,
     }
 }
@@ -245,14 +234,15 @@ mod tests {
             .expect("encode source thumbnail");
 
         let thumbnail = thumbnail_from_bytes(png.into_inner()).expect("normalize thumbnail");
-        assert_eq!(thumbnail.size(), (800, 450));
-        assert_eq!(thumbnail.preview().format, ImageFormat::Png);
-        assert_eq!(thumbnail.full().format, ImageFormat::Png);
+        assert_eq!(thumbnail.width, 800);
+        assert_eq!(thumbnail.height, 450);
+        assert_eq!(thumbnail.preview_format, ThumbnailFormat::Png);
+        assert_eq!(thumbnail.format, ThumbnailFormat::Png);
 
-        let preview = image::load_from_memory(&thumbnail.preview().bytes).expect("decode preview");
+        let preview = image::load_from_memory(&thumbnail.preview).expect("decode preview");
         assert_eq!(preview.width(), 256);
         assert_eq!(preview.height(), 144);
-        let full = image::load_from_memory(&thumbnail.full().bytes).expect("decode full image");
+        let full = image::load_from_memory(&thumbnail.full).expect("decode full image");
         assert_eq!(full.width(), 800);
         assert_eq!(full.height(), 450);
     }
@@ -266,7 +256,7 @@ mod tests {
             .expect("encode source thumbnail");
 
         let thumbnail = thumbnail_from_bytes(png.into_inner()).expect("normalize thumbnail");
-        let preview = image::load_from_memory(&thumbnail.preview().bytes).expect("decode preview");
+        let preview = image::load_from_memory(&thumbnail.preview).expect("decode preview");
         assert_eq!(preview.width(), 120);
         assert_eq!(preview.height(), 90);
     }
@@ -288,5 +278,26 @@ mod tests {
         assert!(validate_thumbnail_url("http://[fec0::1]/image.png").is_err());
         assert!(validate_thumbnail_url("https://localhost/image.png").is_err());
         assert!(validate_thumbnail_url("https://8.8.8.8/image.png").is_ok());
+    }
+
+    #[test]
+    fn keeps_preview_as_png_for_jpeg_and_webp_sources() {
+        let source = image::RgbaImage::from_pixel(320, 180, image::Rgba([10, 20, 30, 255]));
+        for (source_format, expected_format) in [
+            (image::ImageFormat::Jpeg, ThumbnailFormat::Jpeg),
+            (image::ImageFormat::WebP, ThumbnailFormat::Webp),
+        ] {
+            let mut encoded = Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(source.clone())
+                .write_to(&mut encoded, source_format)
+                .expect("encode source thumbnail");
+
+            let thumbnail =
+                thumbnail_from_bytes(encoded.into_inner()).expect("normalize thumbnail");
+            assert_eq!(thumbnail.preview_format, ThumbnailFormat::Png);
+            assert_eq!(thumbnail.format, expected_format);
+            assert!(image::load_from_memory(&thumbnail.preview).is_ok());
+            assert!(image::load_from_memory(&thumbnail.full).is_ok());
+        }
     }
 }

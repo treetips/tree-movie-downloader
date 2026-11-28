@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::app_settings::{APP_NAME, APP_VERSION};
+use crate::application::updates::AppUpdater;
+use crate::application::updates::{AppPlacement, InstallEvent, UpdateInfo, Version};
+use crate::domain::app::{APP_NAME, APP_VERSION};
 
 /// 最新リリースの更新情報。
 pub const UPDATE_INFO_URL: &str =
@@ -26,59 +27,34 @@ const APP_BACKUP_PREFIX: &str = ".tree-movie-downloader-backup-";
 const LEGACY_APP_BACKUP_PREFIX: &str = "Tree Movie Downloader.app.backup-";
 const APP_BACKUP_MIN_AGE_NANOS: u128 = 60_000_000_000;
 
-/// `update-info.json` の内容。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct UpdateInfo {
-    pub version: String,
-    pub url: String,
-    pub sha256: String,
-}
+pub struct GitHubAppUpdater;
 
-/// セマンティックバージョン（Major.Minor.Patch）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version {
-    major: u64,
-    minor: u64,
-    patch: u64,
-}
-
-impl Version {
-    pub fn parse(value: &str) -> Option<Self> {
-        let value = value.trim();
-        let value = value.strip_prefix('v').unwrap_or(value);
-        let mut parts = value.split('.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next()?.parse().ok()?;
-        let patch = parts.next()?.parse().ok()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Self {
-            major,
-            minor,
-            patch,
-        })
+impl GitHubAppUpdater {
+    pub fn new() -> Self {
+        Self
     }
 }
 
-/// インストール処理の進捗。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InstallEvent {
-    Downloading {
-        received: u64,
-        total: Option<u64>,
-    },
-    Verifying,
-    Extracting,
-    Placing,
-    Installed {
-        app: PathBuf,
-        rollback: AppPlacement,
-    },
-    Revealed {
-        app: PathBuf,
-    },
-    Failed(String),
+impl AppUpdater for GitHubAppUpdater {
+    fn check_for_update(&self) -> Result<Option<UpdateInfo>, String> {
+        check_for_update()
+    }
+
+    fn install_update(&self, info: UpdateInfo, events: smol::channel::Sender<InstallEvent>) {
+        install_update(info, events);
+    }
+
+    fn launch_app(&self, app: &Path) -> Result<(), String> {
+        launch_app(app)
+    }
+
+    fn restore(&self, placement: &AppPlacement) -> Result<(), String> {
+        restore_placement(placement)
+    }
+
+    fn cleanup_backups(&self) {
+        cleanup_app_backups();
+    }
 }
 
 /// 最新バージョンを取得し、更新が必要ならその情報を返す。
@@ -464,31 +440,6 @@ fn cleanup_app_backups_in(parent: &Path, now: u128) {
                 "古いアプリバックアップを削除できません（{}）: {error}",
                 path.display()
             );
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppPlacement {
-    target: PathBuf,
-    destination: PathBuf,
-    target_backup: Option<PathBuf>,
-    destination_backup: Option<PathBuf>,
-}
-
-impl AppPlacement {
-    /// 配置前の状態へ戻す。
-    pub fn restore(&self) -> Result<(), String> {
-        restore_placement(self)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_for_relaunch(destination: PathBuf) -> Self {
-        Self {
-            target: destination.clone(),
-            destination,
-            target_backup: None,
-            destination_backup: None,
         }
     }
 }

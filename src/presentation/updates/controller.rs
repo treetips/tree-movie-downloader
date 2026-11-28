@@ -1,9 +1,9 @@
 //! アプリ本体とライブラリの更新状態・ダイアログ。
 //!
-//! 通信とファイル操作は [`crate::updater`] と [`crate::tools`] が担い、ここでは
+//! 通信とファイル操作は Application の port が担い、ここでは
 //! 2種類の更新を独立した状態として保持し、更新通知・About・確認ダイアログへ反映する。
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -15,8 +15,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use crate::tools::{self, BootstrapEvent, ToolEntry, ToolPaths};
-use crate::updater::{self, AppPlacement, InstallEvent, UpdateInfo};
+use crate::application::tools::{BootstrapEvent, ManagedTools, ToolEntry};
+use crate::application::updates::{AppPlacement, AppUpdater, InstallEvent, UpdateInfo};
+use crate::domain::app::APP_VERSION;
 
 gpui_kit::actions!([InstallAvailableUpdates]);
 
@@ -196,6 +197,8 @@ struct PreviousUpdateState {
 
 /// 更新状態を保持し、アプリ本体とライブラリの確認・インストールを調整する。
 pub struct UpdateController {
+    app_updater: Arc<dyn AppUpdater>,
+    tools: Arc<dyn ManagedTools>,
     state: UpdateState,
     library_state: LibraryUpdateState,
     available: Option<UpdateInfo>,
@@ -212,8 +215,10 @@ pub struct UpdateController {
 }
 
 impl UpdateController {
-    pub fn new() -> Self {
+    pub fn with_ports(app_updater: Arc<dyn AppUpdater>, tools: Arc<dyn ManagedTools>) -> Self {
         Self {
+            app_updater,
+            tools,
             state: UpdateState::Idle,
             library_state: LibraryUpdateState::Idle,
             available: None,
@@ -326,13 +331,23 @@ impl UpdateController {
 
     /// ツール準備完了後のライブラリ更新確認。ダイアログは表示しない。
     pub fn check_libraries_background(&mut self, cx: &mut Context<Self>) {
+        if self.prepare_library_background_check() {
+            self.spawn_library_check(cx);
+        }
+    }
+
+    fn prepare_library_background_check(&mut self) -> bool {
         if self.library_background_started
-            || !matches!(self.library_state, LibraryUpdateState::Idle)
+            || (!matches!(self.library_state, LibraryUpdateState::Idle)
+                && !self.library_check_unavailable)
         {
-            return;
+            return false;
         }
         self.library_background_started = true;
-        self.spawn_library_check(cx);
+        self.library_check_unavailable = false;
+        self.library_check_completed = false;
+        self.library_state = LibraryUpdateState::Idle;
+        true
     }
 
     /// ツール準備が失敗し、ライブラリ確認を開始できない状態を記録する。
@@ -373,14 +388,15 @@ impl UpdateController {
         self.cancel_hide();
         cx.notify();
 
+        let app_updater = self.app_updater.clone();
+        let tools = self.tools.clone();
         let (app_sender, app_receiver) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            let _ = app_sender.send_blocking(updater::check_for_update());
+            let _ = app_sender.send_blocking(app_updater.check_for_update());
         });
         let (library_sender, library_receiver) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            let _ =
-                library_sender.send_blocking(tools::check_for_tool_updates(ToolPaths::from_env()));
+            let _ = library_sender.send_blocking(tools.check_updates());
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -404,9 +420,10 @@ impl UpdateController {
         self.app_notification_dismissed = false;
         cx.notify();
 
+        let app_updater = self.app_updater.clone();
         let (sender, receiver) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            let _ = sender.send_blocking(updater::check_for_update());
+            let _ = sender.send_blocking(app_updater.check_for_update());
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -446,9 +463,10 @@ impl UpdateController {
         self.library_notification_dismissed = false;
         cx.notify();
 
+        let tools = self.tools.clone();
         let (sender, receiver) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            let _ = sender.send_blocking(tools::check_for_tool_updates(ToolPaths::from_env()));
+            let _ = sender.send_blocking(tools.check_updates());
         });
 
         cx.spawn(async move |this, cx| {
@@ -594,7 +612,7 @@ impl UpdateController {
                         .text_sm()
                         .child(format!(
                             "アプリ: v{} → v{}",
-                            crate::app_settings::APP_VERSION,
+                            APP_VERSION,
                             info.version
                         ))
                         .into_any_element(),
@@ -661,10 +679,7 @@ impl UpdateController {
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
                 .title("お使いのアプリとライブラリは最新です")
-                .description(format!(
-                    "現在のアプリバージョンは v{} です。",
-                    crate::app_settings::APP_VERSION
-                ))
+                .description(format!("現在のアプリバージョンは v{} です。", APP_VERSION))
                 .show_cancel(false)
                 .ok_text("閉じる")
                 .on_ok(|_, _, _| true)
@@ -745,8 +760,9 @@ impl UpdateController {
         });
         cx.notify();
 
+        let app_updater = self.app_updater.clone();
         let (sender, receiver) = smol::channel::unbounded();
-        std::thread::spawn(move || updater::install_update(info, sender));
+        std::thread::spawn(move || app_updater.install_update(info, sender));
 
         cx.spawn_in(window, async move |this, cx| {
             let mut terminal_received = false;
@@ -794,9 +810,10 @@ impl UpdateController {
         });
         cx.notify();
 
+        let tools = self.tools.clone();
         let (sender, receiver) = smol::channel::unbounded();
         std::thread::spawn(move || {
-            tools::install_tool_updates(ToolPaths::from_env(), entries, sender);
+            tools.install_updates(entries, sender);
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -896,8 +913,8 @@ impl UpdateController {
         let UpdateState::Installed { app, rollback } = self.state.clone() else {
             return;
         };
-        if let Err(message) = updater::launch_app(&app) {
-            let message = match rollback.restore() {
+        if let Err(message) = self.app_updater.launch_app(&app) {
+            let message = match self.app_updater.restore(&rollback) {
                 Ok(()) => format!("{message}（旧アプリを復元しました）"),
                 Err(restore_error) => {
                     format!("{message}（旧アプリの復元に失敗しました: {restore_error}）")
@@ -1074,13 +1091,21 @@ impl UpdateController {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use super::{
         InstallPhase, InstallPlan, LibraryInstallPhase, LibraryUpdateState, UpdateController,
         UpdateState,
     };
-    use crate::tools::ToolEntry;
-    use crate::updater::UpdateInfo;
+    use crate::application::tools::ToolEntry;
+    use crate::application::updates::{AppPlacement, UpdateInfo};
+
+    fn controller() -> UpdateController {
+        UpdateController::with_ports(
+            Arc::new(crate::infrastructure::updater::GitHubAppUpdater::new()),
+            Arc::new(crate::infrastructure::tools::GitHubManagedTools::new()),
+        )
+    }
 
     fn info() -> UpdateInfo {
         UpdateInfo {
@@ -1094,7 +1119,7 @@ mod tests {
         let app = PathBuf::from("/Applications/TreeMovieDownloader.app");
         UpdateState::Installed {
             app: app.clone(),
-            rollback: crate::updater::AppPlacement::test_for_relaunch(app),
+            rollback: AppPlacement::test_for_relaunch(app),
         }
     }
 
@@ -1107,6 +1132,24 @@ mod tests {
             sha256: "a".repeat(64),
             required: true,
         }
+    }
+
+    #[test]
+    fn bootstrap_retry_allows_one_library_background_check() {
+        let mut controller = controller();
+        controller.library_background_started = false;
+        controller.library_check_completed = true;
+        controller.library_check_unavailable = true;
+        controller.library_state = LibraryUpdateState::CheckFailed(
+            "ツール準備が完了していないため確認できません。".to_string(),
+        );
+
+        assert!(controller.prepare_library_background_check());
+        assert!(controller.library_background_started);
+        assert!(!controller.library_check_completed);
+        assert!(!controller.library_check_unavailable);
+        assert!(matches!(controller.library_state, LibraryUpdateState::Idle));
+        assert!(!controller.prepare_library_background_check());
     }
 
     #[test]
@@ -1161,7 +1204,7 @@ mod tests {
 
     #[test]
     fn dismisses_available_notifications_without_losing_update_state() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.library_check_completed = true;
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
@@ -1176,7 +1219,7 @@ mod tests {
 
     #[test]
     fn hides_only_the_dismissed_available_update() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.library_check_completed = true;
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
@@ -1192,7 +1235,7 @@ mod tests {
 
     #[test]
     fn dismissing_library_failure_does_not_reveal_the_app_notification() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.library_check_completed = true;
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
@@ -1206,7 +1249,7 @@ mod tests {
 
     #[test]
     fn dismissing_library_failure_also_dismisses_installed_app_notification() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = installed_state();
         controller.library_state = LibraryUpdateState::Failed("offline".to_string());
 
@@ -1218,7 +1261,7 @@ mod tests {
 
     #[test]
     fn dismissing_failure_does_not_reveal_a_stale_no_update_notification() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = UpdateState::UpToDate;
         controller.library_state = LibraryUpdateState::Failed("offline".to_string());
         controller.no_update_visible = true;
@@ -1231,7 +1274,7 @@ mod tests {
 
     #[test]
     fn failed_check_hides_notifications_without_losing_update_state() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.library_check_completed = true;
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
@@ -1250,7 +1293,7 @@ mod tests {
 
     #[test]
     fn keeps_notifications_visible_while_installing() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = UpdateState::Installing(InstallPhase::Verifying);
 
         assert!(!controller.dismiss_notification_state());
@@ -1259,7 +1302,7 @@ mod tests {
 
     #[test]
     fn dismisses_the_no_update_notification() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = UpdateState::UpToDate;
         controller.library_state = LibraryUpdateState::UpToDate;
         controller.no_update_visible = true;
@@ -1270,7 +1313,7 @@ mod tests {
 
     #[test]
     fn reports_installing_only_for_the_install_state() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         assert!(!controller.is_installing());
         controller.state = UpdateState::Installing(InstallPhase::Verifying);
         assert!(controller.is_installing());
@@ -1278,7 +1321,7 @@ mod tests {
 
     #[test]
     fn installed_update_waits_for_relaunch() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = installed_state();
 
         assert!(!controller.is_busy());
@@ -1286,12 +1329,12 @@ mod tests {
         assert!(!controller.has_app_update());
         assert_eq!(controller.install_plan(), InstallPlan::None);
         assert_eq!(controller.state, installed_state());
-        assert!(crate::app::APP_UPDATE_COMPLETED_MESSAGE.contains("再起動"));
+        assert!(crate::presentation::app_view::APP_UPDATE_COMPLETED_MESSAGE.contains("再起動"));
     }
 
     #[test]
     fn dismisses_installed_notification_without_losing_relaunch_state() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = installed_state();
 
         assert!(controller.dismiss_notification_state());
@@ -1301,21 +1344,9 @@ mod tests {
 
     #[test]
     fn keeps_the_available_version() {
-        let controller = UpdateController {
-            state: UpdateState::Available(info()),
-            library_state: super::LibraryUpdateState::Idle,
-            available: Some(info()),
-            available_tools: Vec::new(),
-            no_update_visible: false,
-            app_notification_dismissed: false,
-            library_notification_dismissed: false,
-            hide_task: None,
-            install_app_after_library: false,
-            library_background_started: false,
-            library_check_completed: false,
-            library_check_unavailable: false,
-            dialog_plan: None,
-        };
+        let mut controller = controller();
+        controller.state = UpdateState::Available(info());
+        controller.available = Some(info());
         assert!(controller.has_app_update());
         assert_eq!(
             controller
@@ -1324,7 +1355,9 @@ mod tests {
                 .map(|info| info.version.as_str()),
             Some("0.2.0")
         );
-        assert!(crate::app::app_update_available_message("0.2.0").contains("0.2.0"));
+        assert!(
+            crate::presentation::app_view::app_update_available_message("0.2.0").contains("0.2.0")
+        );
     }
 
     #[test]
@@ -1346,7 +1379,7 @@ mod tests {
 
     #[test]
     fn plans_libraries_before_the_app_when_both_are_available() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
         let entry = tool("yt-dlp");
@@ -1367,7 +1400,7 @@ mod tests {
 
     #[test]
     fn suppresses_the_update_button_until_both_checks_succeed() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.state = UpdateState::Available(info());
         controller.available = Some(info());
 
@@ -1396,7 +1429,7 @@ mod tests {
 
     #[test]
     fn retries_only_the_library_that_failed_after_a_partial_success() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.available_tools = vec![tool("yt-dlp"), tool("ffmpeg")];
         controller.library_state =
             LibraryUpdateState::Installing(LibraryInstallPhase::Downloading {
@@ -1415,7 +1448,7 @@ mod tests {
 
     #[test]
     fn treats_either_update_as_busy() {
-        let mut controller = UpdateController::new();
+        let mut controller = controller();
         controller.library_state = LibraryUpdateState::Checking;
         assert!(controller.is_busy());
 

@@ -7,10 +7,33 @@
 
 ## アーキテクチャ
 
-- 画面はGPUIのビュー層で構成し、状態を保持するモデルと描画処理を分離する。
-- 画面の状態はModelが保持し、Viewは状態を読んで描画する。
-- ダウンロードの進行はUseCaseが調整し、yt-dlpの実行やファイル操作はServiceへ分離する。
-- 設定・ログなど横断的な処理はCoreに置く。
+- MVVM とオニオンアーキテクチャを採用する。詳細は [ADR 0030](../adr/0001-1000/0030-mvvm-onion-architecture.md) を参照する。
+- 依存方向は `Presentation → Application → Domain` とし、`Infrastructure` は Application または Domain が定義する port を実装する。
+- Domain は GPUI、ファイル、ネットワーク、プロセス実行に依存させない。
+- Application は UseCase と外部処理の port を定義する。Infrastructure は yt-dlp、設定保存、外部ツール、更新、画像取得を担当する。ダウンロードのスケジューリングと次項目への遷移は Application に集約する。
+- Presentation は MVVM とし、アプリシェル、キュー、更新、ツール準備では View と ViewModel を分ける。設定・かんたんダウンロードは純粋な決定処理を Application へ抽出し、フォーム描画は Feature View としてまとめる。GPUI の `Entity<T>`、購読、通知を使って状態を伝える。
+- Composition Root で concrete な実装を組み立てる。アプリの入口は `src/main.rs` と `src/composition.rs` に集約する。
+- ダウンロード実行、設定読み書き、アセット探索、ファイル起動、サムネイル取得、壁紙デコード、管理ツール、アプリ更新は port 経由で注入する。
+- サムネイルは GPUI 非依存のデータとして扱い、Presentation で描画用画像へ変換する。
+- 設定の初期読み込みと保存、完了フィードバック、壁紙デコードはバックグラウンドで実行する。設定はメイン画面の有効化前に適用し、設定ページと壁紙シャッフルは共通の直列保存キューへ最新スナップショットを送る。stage 時の revision をスナップショットに結び付け、古い保存と古いキャッシュ更新を無視する。保存中も staged 設定を保持し、ファイル I/O はキャッシュのロック外で実行する。終了時の flush は保存中の処理を待ち、最新設定を原子的に書き込む。ファイル起動もワーカーで終了を待つ。
+- yt-dlp はプロセスグループで実行し、キャンセル時は TERM と KILL でグループ全体を終了する。メイン実行と metadata probe の両方で PID 登録、watchdog、reap、パイプ待機を同じ手順で扱う。キャンセル・watchdog・キャンセル直後の起動 race では終了待ちを上限付きにし、子孫がパイプを保持してもキューを永久に停止させない。通常のダウンロードは進行中に出力がある限り継続する。
+- 依存方向は `src/architecture.rs` のテストで検証する。
+- 機能は `src/presentation/download`、`src/presentation/settings` のように機能単位でまとめる。機能横断の `models`、`views`、`services` ディレクトリは作らない。
+- 初期は単一 crate 内のモジュール境界で適用し、画面や helper ごとに crate は増やさない。
+
+```text
+Presentation (View / ViewModel)
+        ↓
+Application (UseCase / port)
+        ↓
+Domain (エンティティ / 値オブジェクト / 業務ルール)
+
+Infrastructure
+        └─ Application または Domain の port を実装
+
+Composition Root
+        └─ 実装の組み立て
+```
 
 ## Linter・Formatter
 

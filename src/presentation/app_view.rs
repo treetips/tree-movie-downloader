@@ -26,64 +26,116 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app_settings::{APP_DISPLAY_NAME, APP_VERSION, WallpaperSource};
-use crate::downloader::DownloadManager;
-use crate::model::{
-    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, Quality, QueueEvent, QueueModel, container_index, resolve_container,
+use crate::application::files::FileLauncher;
+use crate::application::services::AppServices;
+use crate::application::settings::{
+    StagedSettings, apply_download_settings, normalize_destinations,
 };
-use crate::queue_table::render_queue;
-use crate::quick_download::{QuickDownloadEvent, QuickDownloadView};
-use crate::settings_page::SettingsPage;
-use crate::tool_bootstrap::{BootstrapPhase, ToolBootstrap};
-use crate::tools;
-use crate::update_controller::{
+use crate::application::tools::{DENO, FFMPEG, YT_DLP};
+use crate::application::wallpaper::WallpaperDecoder;
+use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
+use crate::domain::download::{
+    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
+    DEFAULT_QUALITY, Quality, container_index, resolve_container,
+};
+use crate::domain::settings::WallpaperSource;
+use crate::presentation::app_view_model::{AppViewModel, Page};
+use crate::presentation::download::download_manager::DownloadManager;
+use crate::presentation::download::queue_table::render_queue;
+use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
+use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
+use crate::presentation::settings::page::{
+    SettingsPage, SettingsPageData, apply_theme, initial_wallpaper_source, load_settings_data,
+};
+use crate::presentation::tools::bootstrap::{BootstrapPhase, ToolBootstrap};
+use crate::presentation::updates::controller::{
     InstallAvailableUpdates, LibraryUpdateState, UpdateController, UpdateState,
 };
-use crate::wallpaper::{WallpaperState, wallpaper_layer, wallpaper_source_image};
-
-/// 画面上部のメニューから切り替える画面。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    Batch,
-    Quick,
-    Settings,
-    About,
-}
+use crate::presentation::wallpaper::{WallpaperState, wallpaper_image_from_data, wallpaper_layer};
 
 gpui_kit::actions!([AddUrls, StartOrPause, RetryFailed, CheckForUpdates, QuitApp]);
 
 pub struct AppView {
     tool_bootstrap: Entity<ToolBootstrap>,
     update_controller: Entity<UpdateController>,
+    files: Arc<dyn FileLauncher>,
+    tool_versions: [Option<String>; 3],
+    wallpaper_decoder: Arc<dyn WallpaperDecoder>,
     queue: Entity<QueueModel>,
     downloads: Entity<DownloadManager>,
     quick_download: Entity<QuickDownloadView>,
     wallpaper: Entity<WallpaperState>,
-    settings_page: Entity<SettingsPage>,
+    settings_page: Option<Entity<SettingsPage>>,
+    settings_ready: bool,
+    settings_data: Option<SettingsPageData>,
+    settings_save_sender: smol::channel::Sender<StagedSettings>,
+    _settings_save_task: Task<()>,
+    services: AppServices,
     url_input: Entity<TextareaState>,
     add_quality: Entity<SelectState<Vec<&'static str>>>,
     add_audio: Entity<SelectState<Vec<&'static str>>>,
     add_container: Entity<SelectState<Vec<&'static str>>>,
     add_destination: Entity<SelectState<SearchableVec<SharedString>>>,
-    running: bool,
-    page: Page,
+    view_model: Entity<AppViewModel>,
     wallpaper_source: Option<WallpaperSource>,
     wallpaper_image: Option<Arc<RenderImage>>,
     wallpaper_previous_image: Option<Arc<RenderImage>>,
     wallpaper_transition: u64,
+    wallpaper_generation: u64,
     wallpaper_initialized: bool,
+    wallpaper_task: Option<Task<()>>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AppView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let tool_bootstrap = cx.new(|_| ToolBootstrap::new());
+    pub fn new(window: &mut Window, services: AppServices, cx: &mut Context<Self>) -> Self {
+        let (settings_save_sender, save_receiver) = smol::channel::unbounded::<StagedSettings>();
+        let save_store = services.settings.clone();
+        let save_view = cx.entity().downgrade();
+        let settings_save_task = cx.spawn_in(window, async move |_, cx| {
+            while let Ok(mut staged) = save_receiver.recv().await {
+                while let Ok(newer) = save_receiver.try_recv() {
+                    staged = newer;
+                }
+                let store = save_store.clone();
+                let result = cx.background_spawn(async move { store.save(staged) }).await;
+                if let Err(error) = result {
+                    let _ = save_view.update_in(cx, |_, window, cx| {
+                        window.push_notification(
+                            Notification::error(format!("設定を保存できませんでした: {error}")),
+                            cx,
+                        );
+                    });
+                }
+            }
+        });
+        let tools = services.tools.clone();
+        let wallpaper_decoder = services.wallpaper_decoder.clone();
+        let tool_bootstrap = cx.new(|_| ToolBootstrap::new(tools.clone()));
         tool_bootstrap.update(cx, |bootstrap, cx| bootstrap.start(cx));
-        let update_controller = cx.new(|_| UpdateController::new());
+        let update_controller =
+            cx.new(|_| UpdateController::with_ports(services.app_updater.clone(), tools.clone()));
         update_controller.update(cx, |controller, cx| controller.check_background(window, cx));
         let update_subscription = cx.observe(&update_controller, |_, _, cx| cx.notify());
+        let tools_for_versions = tools.clone();
+        let view_for_versions = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let versions = cx
+                .background_spawn(async move {
+                    [
+                        tools_for_versions.installed_version(YT_DLP),
+                        tools_for_versions.installed_version(FFMPEG),
+                        tools_for_versions.installed_version(DENO),
+                    ]
+                })
+                .await;
+            let _ = view_for_versions.update(cx, |view, cx| {
+                view.tool_versions = versions;
+                cx.notify();
+            });
+        })
+        .detach();
         let library_update_controller = update_controller.clone();
         let bootstrap_subscription = cx.observe(&tool_bootstrap, move |_, bootstrap, cx| {
             cx.notify();
@@ -102,12 +154,9 @@ impl AppView {
                 _ => {}
             }
         });
-        if tool_bootstrap.read(cx).is_ready() {
-            update_controller.update(cx, |controller, cx| {
-                controller.check_libraries_background(cx);
-            });
-        }
-        let queue = cx.new(|_| QueueModel::new());
+        let queue = cx.new(|_| QueueModel::new(services.default_destination.clone()));
+        let running = queue.read(cx).active_item().is_some();
+        let view_model = cx.new(|_| AppViewModel::new(running));
         let url_input = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder(
                 "https://www.youtube.com/watch?v=...\nhttps://www.youtube.com/@channel",
@@ -132,26 +181,48 @@ impl AppView {
         let wallpaper = cx.new(|_| WallpaperState {
             source: None,
             opacity: 1.0,
+            image: None,
         });
-        let settings_page =
-            cx.new(|cx| SettingsPage::new(queue.clone(), wallpaper.clone(), window, cx));
-        settings_page.update(cx, |page, cx| {
-            page.restart_wallpaper_shuffle(window, cx);
+        let view_for_settings = cx.entity().downgrade();
+        let services_for_settings = services.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let data = cx
+                .background_spawn(async move { load_settings_data(&services_for_settings) })
+                .await;
+            let _ = view_for_settings.update_in(cx, |view, window, cx| {
+                view.apply_startup_settings(data, window, cx);
+            });
+        })
+        .detach();
+        let downloads = cx.new(|_| {
+            DownloadManager::new(
+                queue.clone(),
+                services.download_engine.clone(),
+                services.completion_reporter.clone(),
+                services.settings.clone(),
+                services.thumbnails.clone(),
+            )
         });
-        let downloads = cx.new(|_| DownloadManager::new(queue.clone()));
         let quick_download = cx.new(|cx| {
             QuickDownloadView::new(
                 queue.clone(),
                 downloads.clone(),
                 update_controller.clone(),
+                services.files.clone(),
                 window,
                 cx,
             )
         });
         let quick_subscription = cx.subscribe(&quick_download, |this, _, event, cx| {
             match event {
-                QuickDownloadEvent::OpenBatch => this.page = Page::Batch,
-                QuickDownloadEvent::OpenSettings => this.page = Page::Settings,
+                QuickDownloadEvent::OpenBatch => {
+                    this.view_model
+                        .update(cx, |model, _| model.set_page(Page::Batch));
+                }
+                QuickDownloadEvent::OpenSettings => {
+                    this.view_model
+                        .update(cx, |model, _| model.set_page(Page::Settings));
+                }
             }
             cx.notify();
         });
@@ -182,19 +253,11 @@ impl AppView {
             .searchable(true)
         });
 
-        let running = queue.read(cx).active_item().is_some();
         let subscription = cx.subscribe(&queue, |this, _, _: &QueueEvent, cx| {
-            this.running = this.queue.read(cx).active_item().is_some();
+            let running = this.queue.read(cx).active_item().is_some();
+            this.view_model
+                .update(cx, |model, _| model.set_running(running));
             cx.notify();
-        });
-
-        let appearance_subscription = window.observe_window_appearance({
-            let settings_page = settings_page.clone();
-            move |window, cx| {
-                settings_page.update(cx, |page, cx| {
-                    page.apply_system_appearance(window, cx);
-                });
-            }
         });
 
         let wallpaper_subscription = cx.observe(&wallpaper, |_, _, cx| cx.notify());
@@ -222,28 +285,36 @@ impl AppView {
         Self {
             tool_bootstrap,
             update_controller,
+            files: services.files.clone(),
+            tool_versions: [None, None, None],
+            wallpaper_decoder,
             queue,
             downloads,
             quick_download,
             wallpaper,
-            settings_page,
+            settings_page: None,
+            settings_ready: false,
+            settings_data: None,
+            settings_save_sender,
+            _settings_save_task: settings_save_task,
+            services,
             url_input,
             add_quality,
             add_audio,
             add_container,
             add_destination,
-            running,
-            page: Page::Batch,
+            view_model,
             wallpaper_source: None,
             wallpaper_image: None,
             wallpaper_previous_image: None,
             wallpaper_transition: 0,
+            wallpaper_generation: 0,
             wallpaper_initialized: false,
+            wallpaper_task: None,
             focus_handle,
             _subscriptions: vec![
                 subscription,
                 container_subscription,
-                appearance_subscription,
                 wallpaper_subscription,
                 downloads_subscription,
                 quick_subscription,
@@ -253,9 +324,155 @@ impl AppView {
         }
     }
 
+    fn apply_startup_settings(
+        &mut self,
+        mut data: SettingsPageData,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !crate::presentation::settings::page::DOWNLOAD_QUALITY_CHOICES
+            .iter()
+            .any(|choice| choice.index() == data.settings.quality_index)
+        {
+            data.settings.quality_index = DEFAULT_QUALITY.index();
+        }
+        data.settings.destinations = normalize_destinations(
+            &data.settings.destinations.join("\n"),
+            &self.services.default_destination,
+        );
+        let wallpaper_source = initial_wallpaper_source(&data.settings, &data.wallpapers);
+
+        self.queue.update(cx, |model, cx| {
+            apply_download_settings(model, &data.settings);
+            cx.emit(QueueEvent::Changed);
+            cx.notify();
+        });
+        apply_theme(&data.settings, window, cx);
+        self.wallpaper.update(cx, |state, cx| {
+            state.source = wallpaper_source;
+            state.opacity = data.settings.wallpaper_opacity;
+            state.image = None;
+            cx.notify();
+        });
+        self.settings_data = Some(data);
+        self.settings_ready = true;
+        self.restart_wallpaper_shuffle(cx);
+        cx.notify();
+    }
+
+    fn restart_wallpaper_shuffle(&mut self, cx: &mut Context<Self>) {
+        self.wallpaper_task = None;
+        let Some(data) = self.settings_data.as_ref() else {
+            return;
+        };
+        if !data.settings.wallpaper_random {
+            return;
+        }
+        let interval = data.settings.wallpaper_interval;
+        let view = cx.entity().downgrade();
+        self.wallpaper_task = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(interval.duration()).await;
+                if view
+                    .update(cx, |view, cx| view.shuffle_wallpaper(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn shuffle_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.settings_data.as_mut() else {
+            return;
+        };
+        let options: Vec<_> = data
+            .wallpapers
+            .iter()
+            .filter(|wallpaper| matches!(wallpaper.source, WallpaperSource::User(_)))
+            .collect();
+        if options.len() < 2 {
+            return;
+        }
+        let current = data.settings.wallpaper.as_deref();
+        let current_index = options
+            .iter()
+            .position(|wallpaper| Some(wallpaper.id.as_str()) == current);
+        let offset = crate::presentation::settings::page::random_index(
+            options.len() - usize::from(current_index.is_some()),
+        );
+        let position = match current_index {
+            Some(index) => (index + 1 + offset) % options.len(),
+            None => offset,
+        };
+        let option = options[position];
+        data.settings.wallpaper = Some(option.id.clone());
+        self.wallpaper.update(cx, |state, cx| {
+            state.source = Some(option.source.clone());
+            state.image = None;
+            cx.notify();
+        });
+        let settings = data.settings.clone();
+        let revision = self.services.settings.stage(&settings);
+        let staged = StagedSettings { settings, revision };
+        let _ = self.settings_save_sender.try_send(staged);
+        cx.notify();
+    }
+
+    fn tools_ready(&self, cx: &App) -> bool {
+        self.settings_ready && self.tool_bootstrap.read(cx).is_ready()
+    }
+
+    fn ensure_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_page.is_some() {
+            return;
+        }
+        self.wallpaper_task = None;
+        let Some(data) = self.settings_data.clone() else {
+            return;
+        };
+        let page = cx.new(|cx| {
+            SettingsPage::new(
+                self.queue.clone(),
+                self.wallpaper.clone(),
+                self.services.clone(),
+                data,
+                self.settings_save_sender.clone(),
+                window,
+                cx,
+            )
+        });
+        page.update(cx, |page, cx| page.restart_wallpaper_shuffle(window, cx));
+        let appearance_subscription = window.observe_window_appearance({
+            let page = page.clone();
+            move |window, cx| {
+                page.update(cx, |page, cx| {
+                    page.apply_system_appearance(window, cx);
+                });
+            }
+        });
+        self.settings_page = Some(page);
+        self._subscriptions.push(appearance_subscription);
+        cx.notify();
+    }
+
+    fn page(&self, cx: &App) -> Page {
+        self.view_model.read(cx).page()
+    }
+
+    fn running(&self, cx: &App) -> bool {
+        self.view_model.read(cx).running()
+    }
+
+    fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.view_model.update(cx, |model, _| model.set_page(page));
+        cx.notify();
+    }
+
     /// メニューバー・Aboutから手動の更新確認を開始する。
     pub fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tool_bootstrap.read(cx).is_ready() {
+        if !self.tools_ready(cx) {
             return;
         }
         self.update_controller
@@ -268,7 +485,7 @@ impl AppView {
     }
 
     fn can_start_update(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.running {
+        if self.running(cx) {
             window.push_notification(
                 Notification::warning("実行中のダウンロードを停止してから更新を開始してください。"),
                 cx,
@@ -343,7 +560,7 @@ impl AppView {
         if updating {
             return;
         }
-        if self.page == Page::Quick {
+        if self.page(cx) == Page::Quick {
             self.quick_download
                 .update(cx, |view, cx| view.start_or_cancel(false, cx));
         } else {
@@ -354,7 +571,7 @@ impl AppView {
 
     /// 待機中・一時停止の項目をすべて開始する。
     fn start_pending(&mut self, cx: &mut Context<Self>) {
-        if self.running || self.is_updating(cx) {
+        if self.running(cx) || self.is_updating(cx) {
             return;
         }
         self.downloads
@@ -362,13 +579,13 @@ impl AppView {
     }
 
     fn retry_failed(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::Quick {
+        if self.page(cx) == Page::Quick {
             let updating = self.is_updating(cx);
             self.quick_download
                 .update(cx, |view, cx| view.retry_current(updating, cx));
             return;
         }
-        if self.running {
+        if self.running(cx) {
             return;
         }
         self.queue.update(cx, |model, cx| {
@@ -380,7 +597,7 @@ impl AppView {
     }
 
     fn open_add_urls_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running {
+        if self.running(cx) {
             window.push_notification(Notification::warning("実行中はURLを追加できません"), cx);
             return;
         }
@@ -534,7 +751,7 @@ impl AppView {
                                 .primary()
                                 .label("キューに追加")
                                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                    if confirm_view.read(cx).running {
+                                    if confirm_view.read(cx).running(cx) {
                                         window.push_notification(
                                             Notification::warning("実行中はURLを追加できません"),
                                             cx,
@@ -667,7 +884,7 @@ impl AppView {
     }
 
     fn open_clear_queue_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running {
+        if self.running(cx) {
             return;
         }
         let model = self.queue.clone();
@@ -693,7 +910,7 @@ impl AppView {
                 .cancel_text("キャンセル")
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
-                    if confirm_view.read(cx).running {
+                    if confirm_view.read(cx).running(cx) {
                         window.push_notification(
                             Notification::warning("実行中はキューを空にできません"),
                             cx,
@@ -712,7 +929,7 @@ impl AppView {
 
     /// 画面上部のページ切り替えメニュー。
     fn render_top_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.page;
+        let page = self.page(cx);
 
         h_flex()
             .h_12()
@@ -774,16 +991,20 @@ impl AppView {
     }
 
     fn open_page(&mut self, target: Page, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = self.page != target;
+        let changed = self.page(cx) != target;
         if changed {
-            self.page = target;
-            cx.notify();
+            self.set_page(target, cx);
+        }
+        if changed && target == Page::Settings {
+            self.ensure_settings_page(window, cx);
         }
         if changed && target == Page::Quick {
-            self.quick_download.update(cx, |view, cx| {
-                view.sync_destinations(window, cx);
-                view.focus_url(window, cx);
-            });
+            self.quick_download
+                .update(cx, |view, cx| view.sync_download_defaults(window, cx));
+            self.quick_download
+                .update(cx, |view, cx| view.sync_destinations(window, cx));
+            self.quick_download
+                .update(cx, |view, cx| view.focus_url(window, cx));
         }
     }
 
@@ -812,12 +1033,15 @@ impl AppView {
     }
 
     fn render_about_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let yt_dlp_version =
-            tools::installed_version(tools::YT_DLP).unwrap_or_else(|| "未取得".to_string());
-        let ffmpeg_version =
-            tools::installed_version(tools::FFMPEG).unwrap_or_else(|| "未取得".to_string());
-        let deno_version =
-            tools::installed_version(tools::DENO).unwrap_or_else(|| "未取得".to_string());
+        let yt_dlp_version = self.tool_versions[0]
+            .clone()
+            .unwrap_or_else(|| "未取得".to_string());
+        let ffmpeg_version = self.tool_versions[1]
+            .clone()
+            .unwrap_or_else(|| "未取得".to_string());
+        let deno_version = self.tool_versions[2]
+            .clone()
+            .unwrap_or_else(|| "未取得".to_string());
         let (update_state, library_state, checking, installing) = {
             let controller = self.update_controller.read(cx);
             (
@@ -843,7 +1067,7 @@ impl AppView {
                     .success()
                     .flex_1()
                     .label("再起動")
-                    .disabled(self.running || checking || installing)
+                    .disabled(self.running(cx) || checking || installing)
                     .tooltip("ダウンロード中は再起動できません")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.update_controller
@@ -1216,7 +1440,7 @@ impl AppView {
                             "再実行",
                             ButtonVariant::Danger,
                         )
-                        .disabled(self.running)
+                        .disabled(self.running(cx))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.retry_update(window, cx);
                         })),
@@ -1245,7 +1469,7 @@ impl AppView {
                             "再起動",
                             ButtonVariant::Success,
                         )
-                        .disabled(self.running)
+                        .disabled(self.running(cx))
                         .tooltip("ダウンロード中は再起動できません")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.update_controller
@@ -1271,7 +1495,7 @@ impl AppView {
                             "インストール",
                             ButtonVariant::Primary,
                         )
-                        .disabled(self.running)
+                        .disabled(self.running(cx))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_update_dialog(window, cx);
                         })),
@@ -1568,21 +1792,21 @@ impl AppView {
     }
 
     fn can_add_urls(running: bool) -> bool {
-        !running
+        AppViewModel::can_add_urls(running)
     }
 
-    fn can_clear_queue(running: bool, empty: bool) -> bool {
-        !running && !empty
+    fn can_clear_queue(running: bool, empty: bool, updating: bool) -> bool {
+        AppViewModel::can_clear_queue(running, empty, updating)
     }
 
     fn can_start_queue(running: bool, has_pending: bool) -> bool {
-        !running && has_pending
+        AppViewModel::can_start_queue(running, has_pending)
     }
 
     fn render_toolbar(&self, empty: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let running = self.running;
+        let running = self.running(cx);
         let updating = self.is_updating(cx);
-        let can_clear = Self::can_clear_queue(running, empty);
+        let can_clear = Self::can_clear_queue(running, empty, updating);
         let can_start =
             Self::can_start_queue(running, self.queue.read(cx).has_pending()) && !updating;
 
@@ -1653,13 +1877,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let content: AnyElement = if total == 0 {
-            render_empty_queue(self.running, cx).into_any_element()
+            render_empty_queue(self.running(cx), cx).into_any_element()
         } else {
             render_queue(
                 &self.queue,
                 &self.downloads,
-                self.running,
+                self.running(cx),
                 self.is_updating(cx),
+                self.files.clone(),
                 cx,
             )
         };
@@ -1841,8 +2066,63 @@ fn about_row(label: &'static str, value: impl IntoElement, cx: &App) -> impl Int
         .child(div().flex_1().min_w_0().text_sm().child(value))
 }
 
+impl AppView {
+    fn start_wallpaper_load(&mut self, source: WallpaperSource, cx: &mut Context<Self>) {
+        self.wallpaper_previous_image = self.wallpaper_image.take();
+        self.wallpaper_image = None;
+        self.wallpaper_source = Some(source.clone());
+        self.wallpaper_generation = self.wallpaper_generation.wrapping_add(1);
+        let generation = self.wallpaper_generation;
+
+        let bundled_bytes = match &source {
+            WallpaperSource::Bundled(name) => cx
+                .asset_source()
+                .load(&format!("images/wallpaper/{name}"))
+                .ok()
+                .flatten(),
+            WallpaperSource::User(_) => None,
+        };
+        let decoder = self.wallpaper_decoder.clone();
+        let wallpaper = self.wallpaper.clone();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let source_for_load = source.clone();
+            let source_for_check = source.clone();
+            let data = cx
+                .background_spawn(async move {
+                    let data = if let Some(bytes) = bundled_bytes {
+                        decoder.decode_standard(&bytes)
+                    } else if let WallpaperSource::User(path) = &source_for_load {
+                        decoder.decode_user(path)
+                    } else {
+                        Err("壁紙画像を読み込めませんでした。".to_string())
+                    };
+                    data.map(wallpaper_image_from_data)
+                })
+                .await;
+            let Ok(image) = data else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| {
+                if view.wallpaper_source.as_ref() != Some(&source_for_check)
+                    || view.wallpaper_generation != generation
+                {
+                    return;
+                }
+                view.wallpaper_image = Some(image.clone());
+                wallpaper.update(cx, |state, cx| {
+                    state.image = Some(image);
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (total, completed, failed, overall, active_count, active_url, finished) = {
             let model = self.queue.read(cx);
             let active = model.active_item();
@@ -1852,21 +2132,35 @@ impl Render for AppView {
                 model.failed_count(),
                 model.overall_progress(),
                 model.active_count(),
-                active.map(|item| item.url().clone()),
+                active.map(|item| SharedString::from(item.url().as_ref())),
                 model.is_finished(),
             )
         };
-        let running = self.running;
+        let running = self.running(cx);
         let empty = total == 0;
-        let page = self.page;
-        let tools_ready = self.tool_bootstrap.read(cx).is_ready();
+        let page = self.page(cx);
+        let tools_ready = self.tools_ready(cx);
+        if page == Page::Settings && self.settings_page.is_none() {
+            self.ensure_settings_page(window, cx);
+        }
 
         let page_content: AnyElement = match page {
             Page::Batch => self
                 .render_batch_page(total, completed, overall, empty, finished, cx)
                 .into_any_element(),
             Page::Quick => self.render_quick_page(cx),
-            Page::Settings => self.settings_page.clone().into_any_element(),
+            Page::Settings => {
+                if let Some(page) = &self.settings_page {
+                    page.clone().into_any_element()
+                } else {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .child("設定を読み込んでいます…")
+                        .into_any_element()
+                }
+            }
             Page::About => self.render_about_page(cx).into_any_element(),
         };
 
@@ -1875,12 +2169,13 @@ impl Render for AppView {
         let source_changed = tools_ready && self.wallpaper_source != wallpaper.source;
         let start_fade = self.wallpaper_initialized && source_changed;
         if source_changed {
-            self.wallpaper_previous_image = self.wallpaper_image.take();
-            self.wallpaper_image = wallpaper
-                .source
-                .as_ref()
-                .and_then(|source| wallpaper_source_image(cx, source));
-            self.wallpaper_source = wallpaper.source.clone();
+            if let Some(source) = wallpaper.source.clone() {
+                self.start_wallpaper_load(source, cx);
+            } else {
+                self.wallpaper_previous_image = self.wallpaper_image.take();
+                self.wallpaper_image = None;
+                self.wallpaper_source = None;
+            }
             if start_fade {
                 self.wallpaper_transition += 1;
             }
@@ -1942,16 +2237,17 @@ impl Render for AppView {
             .track_focus(&self.focus_handle)
             .key_context("tree-movie-downloader")
             .on_action(cx.listener(|this, _: &AddUrls, window, cx| {
-                if !this.tool_bootstrap.read(cx).is_ready() {
+                if !this.tools_ready(cx) {
                     return;
                 }
                 if !window.has_active_dialog(cx) {
-                    if this.page == Page::Quick {
+                    if this.page(cx) == Page::Quick {
                         this.quick_download
                             .update(cx, |view, cx| view.focus_url(window, cx));
                     } else {
-                        if this.page != Page::Batch {
-                            this.page = Page::Batch;
+                        if this.page(cx) != Page::Batch {
+                            this.view_model
+                                .update(cx, |model, _| model.set_page(Page::Batch));
                             cx.notify();
                         }
                         this.open_add_urls_dialog(window, cx);
@@ -1959,13 +2255,13 @@ impl Render for AppView {
                 }
             }))
             .on_action(cx.listener(|this, _: &StartOrPause, window, cx| {
-                if !this.tool_bootstrap.read(cx).is_ready() || window.has_active_dialog(cx) {
+                if !this.tools_ready(cx) || window.has_active_dialog(cx) {
                     return;
                 }
                 this.toggle_running(cx);
             }))
             .on_action(cx.listener(|this, _: &RetryFailed, window, cx| {
-                if !this.tool_bootstrap.read(cx).is_ready() || window.has_active_dialog(cx) {
+                if !this.tools_ready(cx) || window.has_active_dialog(cx) {
                     return;
                 }
                 this.retry_failed(cx);
@@ -2020,26 +2316,5 @@ impl Render for AppView {
                     cx,
                 ))
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AppView;
-
-    #[test]
-    fn toolbar_actions_respect_running_and_queue_state() {
-        assert!(AppView::can_add_urls(false));
-        assert!(!AppView::can_add_urls(true));
-
-        assert!(AppView::can_clear_queue(false, false));
-        assert!(!AppView::can_clear_queue(false, true));
-        assert!(!AppView::can_clear_queue(true, false));
-        assert!(!AppView::can_clear_queue(true, true));
-
-        assert!(AppView::can_start_queue(false, true));
-        assert!(!AppView::can_start_queue(true, true));
-        assert!(!AppView::can_start_queue(false, false));
-        assert!(!AppView::can_start_queue(true, false));
     }
 }

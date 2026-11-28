@@ -1,407 +1,49 @@
-//! キューとダウンロード設定のモデル。
-//!
-//! この段階では yt-dlp を呼び出さず、画面確認のための状態だけを持つ。
+//! ダウンロードキューの状態と状態遷移。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::Local;
-use gpui_kit::{EventEmitter, SharedString};
 
-use crate::thumbnail::Thumbnail;
+use crate::domain::download::{
+    AudioQuality, Container, DownloadSettings, ItemStatus, Quality, Site, UNKNOWN_PROGRESS,
+    compact_url, is_http_url, nonempty_metadata,
+};
 
-/// ダウンロードする画質。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quality {
-    Best,
-    P1080,
-    P720,
-    P480,
-    AudioOnly,
-}
-
-impl Quality {
-    pub const ALL: [Self; 5] = [
-        Self::Best,
-        Self::P1080,
-        Self::P720,
-        Self::P480,
-        Self::AudioOnly,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Best => "最高画質（自動）",
-            Self::P1080 => "1080p",
-            Self::P720 => "720p",
-            Self::P480 => "480p",
-            Self::AudioOnly => "映像なし",
-        }
-    }
-
-    /// 表やステータスバーに出す短い表記。
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Best => "自動",
-            Self::P1080 => "1080p",
-            Self::P720 => "720p",
-            Self::P480 => "480p",
-            Self::AudioOnly => "映像なし",
-        }
-    }
-
-    pub fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|quality| *quality == self)
-            .unwrap_or(0)
-    }
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(DEFAULT_QUALITY)
-    }
-}
-
-/// 音質。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AudioQuality {
-    Best,
-    Kbps192,
-    Kbps128,
-    Mute,
-}
-
-impl AudioQuality {
-    pub const ALL: [Self; 4] = [Self::Best, Self::Kbps192, Self::Kbps128, Self::Mute];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Best => "最高音質",
-            Self::Kbps192 => "192 kbps",
-            Self::Kbps128 => "128 kbps",
-            Self::Mute => "音声なし",
-        }
-    }
-
-    /// 表のメニューボタンに出す短い表記。
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Best => "最高",
-            Self::Kbps192 => "192k",
-            Self::Kbps128 => "128k",
-            Self::Mute => "なし",
-        }
-    }
-
-    pub fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|audio| *audio == self)
-            .unwrap_or(0)
-    }
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(DEFAULT_AUDIO)
-    }
-}
-
-/// 出力コンテナ。
-///
-/// 映像ありの画質では映像用コンテナ、`映像なし` では音声用コンテナを使う。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Container {
-    Mp4,
-    Mkv,
-    Webm,
-    M4a,
-    Mp3,
-    Opus,
-    Flac,
-}
-
-impl Container {
-    /// 映像用のコンテナ。
-    pub const VIDEO: [Self; 3] = [Self::Mp4, Self::Mkv, Self::Webm];
-    /// 音声用のコンテナ。
-    pub const AUDIO: [Self; 4] = [Self::M4a, Self::Mp3, Self::Opus, Self::Flac];
-    /// 設定画面など、すべてのコンテナを並べるときの順序。
-    pub const ALL: [Self; 7] = [
-        Self::Mp4,
-        Self::Mkv,
-        Self::Webm,
-        Self::M4a,
-        Self::Mp3,
-        Self::Opus,
-        Self::Flac,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Mp4 => "mp4",
-            Self::Mkv => "mkv",
-            Self::Webm => "WebM",
-            Self::M4a => "m4a",
-            Self::Mp3 => "mp3",
-            Self::Opus => "opus",
-            Self::Flac => "flac",
-        }
-    }
-
-    /// 音声用コンテナかどうか。
-    pub fn is_audio(self) -> bool {
-        Self::AUDIO.contains(&self)
-    }
-
-    /// 画質に応じたコンテナの選択肢。
-    pub fn options_for(quality: Quality) -> &'static [Self] {
-        if quality == Quality::AudioOnly {
-            &Self::AUDIO
-        } else {
-            &Self::VIDEO
-        }
-    }
-
-    /// 画質とコンテナの種類が食い違う場合、画質に合う既定値へ置き換える。
-    pub fn for_quality(self, quality: Quality) -> Self {
-        let wants_audio = quality == Quality::AudioOnly;
-        if wants_audio == self.is_audio() {
-            self
-        } else if wants_audio {
-            DEFAULT_AUDIO_CONTAINER
-        } else {
-            DEFAULT_CONTAINER
-        }
-    }
-
-    pub fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|container| *container == self)
-            .unwrap_or(0)
-    }
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(DEFAULT_CONTAINER)
-    }
-}
-
-/// URLを追加したときの画質の初期値。
-pub const DEFAULT_QUALITY: Quality = Quality::P1080;
-/// URLを追加したときの音質の初期値。
-pub const DEFAULT_AUDIO: AudioQuality = AudioQuality::Best;
-/// 映像用コンテナの初期値。
-pub const DEFAULT_CONTAINER: Container = Container::Mp4;
-/// `映像なし` を選んだときの音声用コンテナの初期値。
-pub const DEFAULT_AUDIO_CONTAINER: Container = Container::M4a;
-
-pub fn resolve_container(
-    quality: Quality,
-    current: Option<Container>,
-    settings_container: Container,
-) -> Container {
-    let options = Container::options_for(quality);
-    let fallback = if quality == Quality::AudioOnly {
-        DEFAULT_AUDIO_CONTAINER
-    } else {
-        DEFAULT_CONTAINER
-    };
-    current
-        .filter(|container| options.contains(container))
-        .or_else(|| {
-            options
-                .contains(&settings_container)
-                .then_some(settings_container)
-        })
-        .unwrap_or(fallback)
-}
-
-pub fn container_index(options: &[Container], selected: Container, fallback: Container) -> usize {
-    options
-        .iter()
-        .position(|container| *container == selected)
-        .or_else(|| options.iter().position(|container| *container == fallback))
-        .unwrap_or(0)
-}
-
-/// 自動リトライ回数の選択肢。
-pub const RETRY_CHOICES: [usize; 3] = [1, 3, 5];
-pub const RETRY_LABELS: [&str; 3] = ["1回", "3回", "5回"];
-
-/// キュー全体に適用するダウンロード初期値。
-///
-/// 画質・音質・コンテナはURLごとにも保持するが、ここには新規追加時の初期値を保持する。
-#[derive(Clone, Copy, Debug)]
-pub struct DownloadSettings {
-    quality: Quality,
-    audio: AudioQuality,
-    container: Container,
-    retries: usize,
-}
-
-impl Default for DownloadSettings {
-    fn default() -> Self {
-        Self {
-            quality: DEFAULT_QUALITY,
-            audio: DEFAULT_AUDIO,
-            container: DEFAULT_CONTAINER,
-            retries: 3,
-        }
-    }
-}
-
-impl DownloadSettings {
-    pub fn quality(&self) -> Quality {
-        self.quality
-    }
-
-    pub fn set_quality(&mut self, quality: Quality) {
-        self.quality = quality;
-    }
-
-    pub fn audio(&self) -> AudioQuality {
-        self.audio
-    }
-
-    pub fn set_audio(&mut self, audio: AudioQuality) {
-        self.audio = audio;
-    }
-
-    pub fn container(&self) -> Container {
-        self.container
-    }
-
-    pub fn set_container(&mut self, container: Container) {
-        self.container = container;
-    }
-
-    pub fn retries(&self) -> usize {
-        self.retries
-    }
-
-    pub fn set_retries(&mut self, retries: usize) {
-        self.retries = retries;
-    }
-
-    pub fn retry_index(&self) -> usize {
-        RETRY_CHOICES
-            .iter()
-            .position(|choice| *choice == self.retries)
-            .unwrap_or(1)
-    }
-}
-
-/// URLの登録元サイト。サイト単位でキューを分け、同時実行数を1件に制限する。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Site {
-    YouTube,
-    X,
-    Twitch,
-    Other,
-}
-
-impl Site {
-    pub const ALL: [Self; 4] = [Self::YouTube, Self::X, Self::Twitch, Self::Other];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::YouTube => "YouTube",
-            Self::X => "X",
-            Self::Twitch => "Twitch",
-            Self::Other => "その他",
-        }
-    }
-
-    pub fn from_url(url: &str) -> Self {
-        let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
-        let host = rest
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches("www.")
-            .to_lowercase();
-
-        if host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") {
-            Self::YouTube
-        } else if host == "x.com"
-            || host.ends_with(".x.com")
-            || host == "twitter.com"
-            || host.ends_with(".twitter.com")
-        {
-            Self::X
-        } else if host == "twitch.tv" || host.ends_with(".twitch.tv") {
-            Self::Twitch
-        } else {
-            Self::Other
-        }
-    }
-}
-
-/// OS標準のダウンロードフォルダ。
-pub fn default_downloads_dir() -> String {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join("Downloads").display().to_string()
-}
-
-/// キューの1項目の状態。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItemStatus {
-    Queued,
-    Downloading,
-    Paused,
-    Completed,
-    Failed,
-    Skipped,
-}
-
-impl ItemStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Queued => "待機中",
-            Self::Downloading => "取得中",
-            Self::Paused => "一時停止",
-            Self::Completed => "完了",
-            Self::Failed => "失敗",
-            Self::Skipped => "スキップ",
-        }
-    }
-}
-
+const LOG_LIMIT: usize = 200;
 /// キューの1項目。
 ///
 /// タイトル・サムネイルはyt-dlpの結果から取得し、URLを表示上のフォールバックとする。
 #[derive(Clone)]
 pub struct QueueItem {
     id: u64,
-    url: SharedString,
+    url: Arc<str>,
     site: Site,
-    destination: SharedString,
+    destination: Arc<str>,
     status: ItemStatus,
     progress: f32,
-    downloaded: SharedString,
-    total: SharedString,
-    eta: Option<SharedString>,
+    downloaded: Arc<str>,
+    total: Arc<str>,
+    eta: Option<Arc<str>>,
     quality: Quality,
     audio: AudioQuality,
     container: Container,
     attempts: usize,
-    error: Option<SharedString>,
-    output_path: Option<SharedString>,
-    title: Option<SharedString>,
-    thumbnail_url: Option<SharedString>,
-    thumbnail: Option<Thumbnail>,
+    error: Option<Arc<str>>,
+    output_path: Option<Arc<str>>,
+    title: Option<Arc<str>>,
+    thumbnail_url: Option<Arc<str>>,
     single_item: bool,
 }
 
 impl QueueItem {
     fn new(
         id: u64,
-        url: impl Into<SharedString>,
+        url: impl Into<Arc<str>>,
         quality: Quality,
         audio: AudioQuality,
         container: Container,
-        destination: impl Into<SharedString>,
+        destination: impl Into<Arc<str>>,
     ) -> Self {
         let url = url.into();
         let site = Site::from_url(&url);
@@ -423,7 +65,6 @@ impl QueueItem {
             output_path: None,
             title: None,
             thumbnail_url: None,
-            thumbnail: None,
             single_item: false,
         }
     }
@@ -438,8 +79,8 @@ impl QueueItem {
         mut self,
         status: ItemStatus,
         progress: f32,
-        downloaded: impl Into<SharedString>,
-        total: impl Into<SharedString>,
+        downloaded: impl Into<Arc<str>>,
+        total: impl Into<Arc<str>>,
     ) -> Self {
         self.status = status;
         self.progress = progress;
@@ -449,7 +90,7 @@ impl QueueItem {
     }
 
     #[cfg(test)]
-    fn with_error(mut self, error: impl Into<SharedString>, attempts: usize) -> Self {
+    fn with_error(mut self, error: impl Into<Arc<str>>, attempts: usize) -> Self {
         self.error = Some(error.into());
         self.attempts = attempts;
         self
@@ -459,7 +100,7 @@ impl QueueItem {
         self.id
     }
 
-    pub fn url(&self) -> &SharedString {
+    pub fn url(&self) -> &Arc<str> {
         &self.url
     }
 
@@ -467,7 +108,7 @@ impl QueueItem {
         self.site
     }
 
-    pub fn destination(&self) -> &SharedString {
+    pub fn destination(&self) -> &Arc<str> {
         &self.destination
     }
 
@@ -479,15 +120,15 @@ impl QueueItem {
         self.progress
     }
 
-    pub fn downloaded(&self) -> &SharedString {
+    pub fn downloaded(&self) -> &Arc<str> {
         &self.downloaded
     }
 
-    pub fn total(&self) -> &SharedString {
+    pub fn total(&self) -> &Arc<str> {
         &self.total
     }
 
-    pub fn eta(&self) -> Option<&SharedString> {
+    pub fn eta(&self) -> Option<&Arc<str>> {
         self.eta.as_ref()
     }
 
@@ -507,7 +148,7 @@ impl QueueItem {
         self.attempts
     }
 
-    pub fn error(&self) -> Option<&SharedString> {
+    pub fn error(&self) -> Option<&Arc<str>> {
         self.error.as_ref()
     }
 
@@ -519,7 +160,7 @@ impl QueueItem {
         }
     }
 
-    pub fn title(&self) -> Option<&SharedString> {
+    pub fn title(&self) -> Option<&Arc<str>> {
         if matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
             self.title.as_ref()
         } else {
@@ -527,18 +168,13 @@ impl QueueItem {
         }
     }
 
-    pub fn thumbnail(&self) -> Option<&Thumbnail> {
-        if matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
-            self.thumbnail.as_ref()
-        } else {
-            None
-        }
+    pub(crate) fn thumbnail_url(&self) -> Option<&str> {
+        self.thumbnail_url.as_deref()
     }
 
     fn clear_result_metadata(&mut self) {
         self.title = None;
         self.thumbnail_url = None;
-        self.thumbnail = None;
     }
 
     fn reset_for_retry(&mut self) {
@@ -587,14 +223,14 @@ impl LogLevel {
 /// ログパネルの1行。
 #[derive(Clone)]
 pub struct LogEntry {
-    time: SharedString,
+    time: Arc<str>,
     level: LogLevel,
     site: Option<Site>,
-    message: SharedString,
+    message: Arc<str>,
 }
 
 impl LogEntry {
-    pub fn time(&self) -> &SharedString {
+    pub fn time(&self) -> &Arc<str> {
         &self.time
     }
 
@@ -602,103 +238,28 @@ impl LogEntry {
         self.level
     }
 
-    pub fn message(&self) -> &SharedString {
+    pub fn message(&self) -> &Arc<str> {
         &self.message
     }
 }
-
-/// キューの変更を他のビューへ知らせるイベント。
-#[derive(Clone, Copy, Debug)]
-pub enum QueueEvent {
-    Changed,
-    QualityDefaultChanged(Quality),
-    AudioDefaultChanged(AudioQuality),
-    ContainerDefaultChanged(Container),
-}
-
-const LOG_LIMIT: usize = 200;
-const LOG_URL_LIMIT: usize = 64;
-/// 進捗不明の内部判定と表示に使う sentinel。表示を変更する場合は判定ヘルパーも一緒に更新する。
-const UNKNOWN_PROGRESS: &str = "—";
-
-pub(crate) fn is_http_url(url: &str) -> bool {
-    if url
-        .chars()
-        .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
-    {
-        return false;
-    }
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']').map(|(host, _)| host))
-        .unwrap_or_else(|| authority.split(':').next().unwrap_or_default());
-    !host.is_empty() && host != "." && host != ".."
-}
-
-/// 表に出すためのURL表記。スキームと `www.` を省いて識別しやすくする。
-pub fn display_url(url: &str) -> String {
-    let stripped = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url);
-    stripped
-        .strip_prefix("www.")
-        .unwrap_or(stripped)
-        .to_string()
-}
-
-/// ログに出すための短いURL表記。
-pub fn compact_url(url: &str) -> String {
-    let stripped = display_url(url);
-    if stripped.chars().count() > LOG_URL_LIMIT {
-        let mut text: String = stripped.chars().take(LOG_URL_LIMIT).collect();
-        text.push('…');
-        text
-    } else {
-        stripped
-    }
-}
-
-pub(crate) fn nonempty_metadata(value: Option<&str>) -> Option<&str> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && *value != "NA")
-}
-
 /// キュー、設定、ログをまとめて保持する。
-pub struct QueueModel {
+pub struct Queue {
     items: Vec<QueueItem>,
     settings: DownloadSettings,
     destinations: Vec<String>,
+    default_destination: String,
     logs: Vec<LogEntry>,
     next_id: u64,
 }
 
-impl EventEmitter<QueueEvent> for QueueModel {}
-
-impl Default for QueueModel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl QueueModel {
-    /// 空のキューを作る。起動直後はこの状態から始める。
-    pub fn new() -> Self {
+impl Queue {
+    /// 空のキューを作る。既定の保存先は Composition Root から渡す。
+    pub fn new(default_destination: String) -> Self {
         Self {
             items: Vec::new(),
             settings: DownloadSettings::default(),
-            destinations: vec![default_downloads_dir()],
+            destinations: vec![default_destination.clone()],
+            default_destination,
             logs: Vec::new(),
             next_id: 1,
         }
@@ -706,7 +267,7 @@ impl QueueModel {
 
     /// テストでキューとログの状態を再現するためのダミーデータ。
     #[cfg(test)]
-    pub fn demo() -> Self {
+    pub fn demo(default_destination: String) -> Self {
         let items = vec![
             QueueItem::new(
                 1,
@@ -714,7 +275,7 @@ impl QueueModel {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mkv,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.2 GB", "1.2 GB"),
             QueueItem::new(
@@ -723,7 +284,7 @@ impl QueueModel {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mp4,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.1 GB", "1.1 GB"),
             QueueItem::new(
@@ -732,7 +293,7 @@ impl QueueModel {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
             QueueItem::new(
@@ -741,7 +302,7 @@ impl QueueModel {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mp4,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "820 MB", "820 MB"),
             QueueItem::new(
@@ -750,7 +311,7 @@ impl QueueModel {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
             QueueItem::new(
@@ -759,7 +320,7 @@ impl QueueModel {
                 Quality::P720,
                 AudioQuality::Kbps128,
                 Container::Mkv,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "340 MB", "340 MB"),
             QueueItem::new(
@@ -768,7 +329,7 @@ impl QueueModel {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.9 GB", "1.9 GB"),
             QueueItem::new(
@@ -777,7 +338,7 @@ impl QueueModel {
                 Quality::P1080,
                 AudioQuality::Kbps192,
                 Container::Mp4,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Failed, 38.0, "512 MB", "1.3 GB")
             .with_error("HTTP 429: Too Many Requests", 3),
@@ -787,7 +348,7 @@ impl QueueModel {
                 Quality::AudioOnly,
                 AudioQuality::Best,
                 Container::Webm,
-                default_downloads_dir(),
+                default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
         ];
@@ -795,7 +356,8 @@ impl QueueModel {
         let mut model = Self {
             items,
             settings: DownloadSettings::default(),
-            destinations: vec![default_downloads_dir()],
+            destinations: vec![default_destination.clone()],
+            default_destination,
             logs: Vec::new(),
             next_id: 10,
         };
@@ -889,11 +451,11 @@ impl QueueModel {
         self.destinations
             .first()
             .cloned()
-            .unwrap_or_else(default_downloads_dir)
+            .unwrap_or_else(|| self.default_destination.clone())
     }
 
     pub fn set_destinations(&mut self, destinations: Vec<String>) {
-        let mut normalized = vec![default_downloads_dir()];
+        let mut normalized = vec![self.default_destination.clone()];
         for destination in destinations {
             let destination = destination.trim().to_string();
             if !destination.is_empty() && !normalized.contains(&destination) {
@@ -1005,16 +567,11 @@ impl QueueModel {
         }
     }
 
-    pub fn push_log(&mut self, level: LogLevel, message: impl Into<SharedString>) {
+    pub fn push_log(&mut self, level: LogLevel, message: impl Into<Arc<str>>) {
         self.push_log_entry(None, level, message);
     }
 
-    pub fn push_log_for_site(
-        &mut self,
-        site: Site,
-        level: LogLevel,
-        message: impl Into<SharedString>,
-    ) {
+    pub fn push_log_for_site(&mut self, site: Site, level: LogLevel, message: impl Into<Arc<str>>) {
         self.push_log_entry(Some(site), level, message);
     }
 
@@ -1022,7 +579,7 @@ impl QueueModel {
         &mut self,
         site: Option<Site>,
         level: LogLevel,
-        message: impl Into<SharedString>,
+        message: impl Into<Arc<str>>,
     ) {
         let time = Local::now().format("%H:%M:%S").to_string();
         self.logs.push(LogEntry {
@@ -1306,14 +863,6 @@ impl QueueModel {
         (id, site)
     }
 
-    /// サイトの次に実行する項目を取得し、取得中に切り替える。
-    pub fn take_next_for_site(&mut self, site: Site) -> Option<QueueItem> {
-        let index = self.items.iter().position(|item| {
-            item.site == site && matches!(item.status, ItemStatus::Paused | ItemStatus::Queued)
-        })?;
-        Some(self.take_at(index))
-    }
-
     /// 指定した項目を取得中に切り替える。ほかのサイトや項目は変更しない。
     pub fn take_item_for_site(&mut self, site: Site, id: u64) -> Option<QueueItem> {
         let index = self.items.iter().position(|item| {
@@ -1356,9 +905,9 @@ impl QueueModel {
         &mut self,
         id: u64,
         progress: f32,
-        downloaded: SharedString,
-        total: SharedString,
-        eta: Option<SharedString>,
+        downloaded: Arc<str>,
+        total: Arc<str>,
+        eta: Option<Arc<str>>,
     ) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.progress = progress.clamp(0.0, 100.0);
@@ -1372,19 +921,7 @@ impl QueueModel {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.title = nonempty_metadata(title).map(Into::into);
             item.thumbnail_url = nonempty_metadata(thumbnail_url).map(Into::into);
-            item.thumbnail = None;
         }
-    }
-
-    pub fn set_item_thumbnail(&mut self, id: u64, url: &str, thumbnail: Thumbnail) -> bool {
-        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
-            return false;
-        };
-        if item.thumbnail_url.as_deref() != Some(url) {
-            return false;
-        }
-        item.thumbnail = Some(thumbnail);
-        true
     }
 
     pub fn complete_item(&mut self, id: u64, path: Option<&str>) {
@@ -1392,7 +929,7 @@ impl QueueModel {
             item.status = ItemStatus::Completed;
             item.progress = 100.0;
             item.eta = None;
-            if item.total == UNKNOWN_PROGRESS {
+            if item.total.as_ref() == UNKNOWN_PROGRESS {
                 item.downloaded = "完了".into();
             } else {
                 item.downloaded = item.total.clone();
@@ -1412,7 +949,7 @@ impl QueueModel {
     }
 
     /// 情報ログを、その項目のサイトのログへ記録する。
-    pub fn info_item(&mut self, id: u64, message: impl Into<SharedString>) {
+    pub fn info_item(&mut self, id: u64, message: impl Into<Arc<str>>) {
         let Some(item) = self.items.iter().find(|item| item.id == id) else {
             return;
         };
@@ -1422,7 +959,7 @@ impl QueueModel {
     }
 
     /// yt-dlpの警告を、その項目のサイトのログへ記録する。
-    pub fn warn_item(&mut self, id: u64, message: impl Into<SharedString>) {
+    pub fn warn_item(&mut self, id: u64, message: impl Into<Arc<str>>) {
         let Some(item) = self.items.iter().find(|item| item.id == id) else {
             return;
         };
@@ -1431,7 +968,7 @@ impl QueueModel {
         self.push_log_for_site(site, LogLevel::Warn, format!("[{url}] {}", message.into()));
     }
 
-    pub fn fail_item(&mut self, id: u64, error: impl Into<SharedString>) {
+    pub fn fail_item(&mut self, id: u64, error: impl Into<Arc<str>>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.status = ItemStatus::Failed;
             item.eta = None;
@@ -1598,13 +1135,18 @@ impl QueueModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
-    use gpui_kit::{Image, ImageFormat};
+    use crate::domain::download::{
+        DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
+    };
+
+    fn default_downloads_dir() -> String {
+        "/tmp".to_string()
+    }
 
     #[test]
     fn new_queue_starts_empty() {
-        let model = QueueModel::new();
+        let model = Queue::new(default_downloads_dir());
 
         assert!(model.items().is_empty());
         assert!(model.logs_for_site(Site::YouTube).is_empty());
@@ -1615,7 +1157,7 @@ mod tests {
 
     #[test]
     fn completed_items_keep_their_output_path() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/video",
             DEFAULT_QUALITY,
@@ -1653,7 +1195,7 @@ mod tests {
 
     #[test]
     fn result_metadata_is_visible_only_after_success() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/video",
             DEFAULT_QUALITY,
@@ -1667,48 +1209,18 @@ mod tests {
             Some("動画タイトル"),
             Some("https://example.com/thumbnail.jpg"),
         );
-        let image = Arc::new(Image::from_bytes(ImageFormat::Png, b"thumbnail".to_vec()));
-        let thumbnail = Thumbnail::new(image.clone(), image, 1, 1);
-        assert!(model.set_item_thumbnail(id, "https://example.com/thumbnail.jpg", thumbnail));
-
         let item = model.items().last().unwrap();
         assert_eq!(item.title(), None);
-        assert!(item.thumbnail().is_none());
 
         model.complete_item(id, Some("/tmp/video.mp4"));
 
         let item = model.items().last().unwrap();
         assert_eq!(item.title().unwrap().as_ref(), "動画タイトル");
-        assert!(item.thumbnail().is_some());
-    }
-
-    #[test]
-    fn stale_thumbnail_results_are_ignored() {
-        let mut model = QueueModel::new();
-        model.add_urls_with(
-            "https://example.com/video",
-            DEFAULT_QUALITY,
-            DEFAULT_AUDIO,
-            DEFAULT_CONTAINER,
-            &default_downloads_dir(),
-        );
-        let id = model.items().last().unwrap().id();
-        model.set_item_metadata(
-            id,
-            Some("動画タイトル"),
-            Some("https://example.com/old.jpg"),
-        );
-        let image = Arc::new(Image::from_bytes(ImageFormat::Png, b"thumbnail".to_vec()));
-        let thumbnail = Thumbnail::new(image.clone(), image, 1, 1);
-
-        assert!(!model.set_item_thumbnail(id, "https://example.com/new.jpg", thumbnail.clone()));
-        assert!(model.items().last().unwrap().thumbnail.is_none());
-        assert!(model.set_item_thumbnail(id, "https://example.com/old.jpg", thumbnail));
     }
 
     #[test]
     fn retry_clears_previous_result_metadata() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/video",
             DEFAULT_QUALITY,
@@ -1728,12 +1240,11 @@ mod tests {
         let item = model.items().last().unwrap();
         assert!(item.title.is_none());
         assert!(item.thumbnail_url.is_none());
-        assert!(item.thumbnail.is_none());
     }
 
     #[test]
     fn bulk_retries_clear_previous_result_metadata() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/video",
             DEFAULT_QUALITY,
@@ -1761,12 +1272,11 @@ mod tests {
         assert_eq!(model.retry_failed(), 1);
         assert!(model.items().last().unwrap().title.is_none());
         assert!(model.items().last().unwrap().thumbnail_url.is_none());
-        assert!(model.items().last().unwrap().thumbnail.is_none());
     }
 
     #[test]
     fn destinations_always_start_with_the_downloads_folder() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.set_destinations(vec!["/tmp/b".into(), "/tmp/a".into()]);
 
         assert_eq!(model.destinations().len(), 3);
@@ -1777,7 +1287,7 @@ mod tests {
 
     #[test]
     fn warnings_are_recorded_for_the_item_site() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let id = model
             .items()
             .iter()
@@ -1797,7 +1307,7 @@ mod tests {
 
     #[test]
     fn clear_logs_only_affects_the_selected_site() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         assert!(!model.logs_for_site(Site::YouTube).is_empty());
         assert!(!model.logs_for_site(Site::X).is_empty());
 
@@ -1809,7 +1319,7 @@ mod tests {
 
     #[test]
     fn add_urls_uses_default_quality_and_audio() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let before = model.items().len();
 
         let added = model.add_urls_with(
@@ -1831,7 +1341,7 @@ mod tests {
 
     #[test]
     fn add_urls_skips_duplicates_in_the_queue_and_the_same_input() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
 
         let added = model.add_urls_with(
             " https://example.com/a \nhttps://example.com/a\nhttps://example.com/b\nhttps://example.com/b\n",
@@ -1869,7 +1379,7 @@ mod tests {
 
     #[test]
     fn single_url_additions_reject_duplicates_until_the_item_is_removed() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         let id = model
             .add_single_url(
                 "https://example.com/video",
@@ -1911,7 +1421,7 @@ mod tests {
 
     #[test]
     fn completed_single_urls_can_be_replaced_for_redownload() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         let id = model
             .add_single_url(
                 "https://example.com/video",
@@ -1945,7 +1455,7 @@ mod tests {
 
     #[test]
     fn single_url_additions_are_marked_for_single_item_downloads() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
 
         let id = model
             .add_single_url(
@@ -1958,14 +1468,14 @@ mod tests {
             .expect("add one URL");
 
         let item = model.item(id).expect("added item");
-        assert_eq!(item.url(), "https://example.com/video");
+        assert_eq!(item.url().as_ref(), "https://example.com/video");
         assert!(item.is_single_item());
         assert_eq!(model.items().len(), 1);
     }
 
     #[test]
     fn single_url_additions_reject_non_http_values() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
 
         for url in [
             "",
@@ -1993,7 +1503,7 @@ mod tests {
 
     #[test]
     fn a_specific_item_can_start_without_changing_other_queued_items() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         let first = model.add_urls_with(
             "https://example.com/first",
             DEFAULT_QUALITY,
@@ -2027,7 +1537,7 @@ mod tests {
 
     #[test]
     fn add_urls_ignores_lines_without_an_http_scheme() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let before = model.items().len();
 
         let added = model.add_urls_with(
@@ -2058,7 +1568,7 @@ mod tests {
 
     #[test]
     fn add_urls_with_only_invalid_lines_adds_nothing() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let before = model.items().len();
 
         let added = model.add_urls_with(
@@ -2075,7 +1585,7 @@ mod tests {
 
     #[test]
     fn add_urls_with_applies_selected_quality_audio_and_container() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let added = model.add_urls_with(
             "https://example.com/c",
             Quality::P480,
@@ -2093,7 +1603,7 @@ mod tests {
 
     #[test]
     fn audio_only_items_use_an_audio_container() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/audio",
             Quality::AudioOnly,
@@ -2119,7 +1629,7 @@ mod tests {
 
     #[test]
     fn bulk_setters_only_update_waiting_items() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         model.add_urls_with(
             "https://www.youtube.com/watch?v=bulk",
             DEFAULT_QUALITY,
@@ -2159,7 +1669,7 @@ mod tests {
 
     #[test]
     fn per_item_quality_and_audio_can_be_changed_while_waiting() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/a",
             DEFAULT_QUALITY,
@@ -2179,7 +1689,7 @@ mod tests {
 
     #[test]
     fn started_items_keep_their_settings() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         model.add_urls_with(
             "https://example.com/a",
             DEFAULT_QUALITY,
@@ -2199,12 +1709,12 @@ mod tests {
         assert_eq!(item.quality(), DEFAULT_QUALITY);
         assert_eq!(item.audio(), DEFAULT_AUDIO);
         assert_eq!(item.container(), DEFAULT_CONTAINER);
-        assert_eq!(item.destination(), &default_downloads_dir());
+        assert_eq!(item.destination().as_ref(), default_downloads_dir());
     }
 
     #[test]
     fn changing_quality_keeps_the_container_kind_in_sync() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         let destination = default_downloads_dir();
         model.add_urls_with(
             "https://www.youtube.com/watch?v=a\nhttps://www.youtube.com/watch?v=b",
@@ -2233,7 +1743,7 @@ mod tests {
 
     #[test]
     fn retry_failed_returns_items_to_the_queue() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         assert!(model.failed_count() > 0);
 
         assert!(model.retry_failed() > 0);
@@ -2263,7 +1773,7 @@ mod tests {
 
     #[test]
     fn urls_are_grouped_by_site_and_destination() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let destination = "/tmp/downloads";
         model.add_urls_with(
             "https://www.youtube.com/watch?v=test1\nhttps://x.com/test/status/1",
@@ -2276,7 +1786,7 @@ mod tests {
         let added: Vec<_> = model
             .items()
             .iter()
-            .filter(|item| item.destination() == destination)
+            .filter(|item| item.destination().as_ref() == destination)
             .collect();
         assert_eq!(added.len(), 2);
         assert!(added.iter().any(|item| item.site() == Site::YouTube));
@@ -2285,7 +1795,7 @@ mod tests {
 
     #[test]
     fn running_keeps_at_most_one_active_item_per_site() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         model.set_running(false);
         model.set_running(true);
 
@@ -2301,7 +1811,7 @@ mod tests {
 
     #[test]
     fn site_actions_are_scoped() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let twitch_count = model
             .items()
             .iter()
@@ -2337,7 +1847,7 @@ mod tests {
 
     #[test]
     fn pending_items_are_reported() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         assert!(!model.has_pending());
 
         model.add_urls_with(
@@ -2353,7 +1863,7 @@ mod tests {
 
     #[test]
     fn queue_is_finished_only_when_every_item_has_ended() {
-        let mut model = QueueModel::new();
+        let mut model = Queue::new(default_downloads_dir());
         assert!(!model.is_finished());
 
         model.add_urls_with(
@@ -2380,7 +1890,7 @@ mod tests {
 
     #[test]
     fn skipping_an_already_downloaded_item_keeps_the_reason_in_the_log() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         let id = model.items().first().unwrap().id();
 
         model.skip_already_downloaded(id, "/tmp/downloads/example [abc123].mp4");
@@ -2400,7 +1910,7 @@ mod tests {
 
     #[test]
     fn pausing_stops_the_active_item() {
-        let mut model = QueueModel::demo();
+        let mut model = Queue::demo(default_downloads_dir());
         model.add_urls_with(
             "https://www.youtube.com/watch?v=pause-test",
             DEFAULT_QUALITY,

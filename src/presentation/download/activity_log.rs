@@ -1,9 +1,11 @@
 //! サイトごとのキューに表示するログ。
 
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui_kit::{
+    AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
+};
 
-use crate::model::{LogEntry, LogLevel};
+use crate::application::download::queue::{LogEntry, LogLevel};
 
 /// サイトのログ一覧をアコーディオン内に表示する。
 pub fn render_site_logs(logs: &[LogEntry], cx: &App) -> AnyElement {
@@ -58,7 +60,7 @@ fn log_row(entry: &LogEntry, cx: &App) -> AnyElement {
                 .text_xs()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_color(cx.theme().muted_foreground)
-                .child(entry.time().clone()),
+                .child(SharedString::from(entry.time().as_ref())),
         )
         .child(
             div()
@@ -76,7 +78,7 @@ fn log_row(entry: &LogEntry, cx: &App) -> AnyElement {
                 .text_xs()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_color(cx.theme().foreground)
-                .child(entry.message().clone()),
+                .child(SharedString::from(entry.message().as_ref())),
         )
         .into_any_element()
 }
@@ -84,11 +86,12 @@ fn log_row(entry: &LogEntry, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{QueueModel, Site};
+    use crate::domain::download::Site;
+    use crate::presentation::download::queue_view_model::QueueModel;
 
     #[test]
     fn formats_logs_for_the_clipboard() {
-        let model = QueueModel::demo();
+        let model = QueueModel::demo("/tmp".to_string());
         let logs = model.logs_for_site(Site::YouTube);
         assert!(!logs.is_empty());
 

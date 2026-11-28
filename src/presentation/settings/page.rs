@@ -1,5 +1,7 @@
 //! 設定ページ。アプリ全体の設定と、キュー全体に共通するダウンロード設定を扱う。
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
@@ -21,11 +23,16 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app_settings::{
-    AppSettings, AppearanceMode, CookieBrowser, FontScale, Language, ShuffleInterval, SoundOption,
-    WallpaperOption, WallpaperSource, hex_string, parse_hex, play_sound, scan_sounds,
-    scan_wallpapers,
+use crate::application::services::AppServices;
+use crate::application::settings::{
+    AppResources, SettingsStore, SoundOption, StagedSettings, WallpaperOption,
+    normalize_destinations,
 };
+use crate::domain::settings::{
+    AppSettings, AppearanceMode, CookieBrowser, DEFAULT_FILENAME_TEMPLATE, FontScale, Language,
+    ShuffleInterval, WallpaperSource,
+};
+use crate::presentation::settings::theme::{hex_string, parse_hex};
 
 /// ファイル名テンプレートで使える変数。
 const FILENAME_VARIABLES: [(&str, &str); 11] = [
@@ -41,13 +48,14 @@ const FILENAME_VARIABLES: [(&str, &str); 11] = [
     ("id", "動画ID"),
     ("ext", "ファイル拡張子"),
 ];
-use crate::model::{
+use crate::domain::download::{
     AudioQuality, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY, DownloadSettings, Quality,
-    QueueEvent, QueueModel, RETRY_CHOICES, RETRY_LABELS, default_downloads_dir,
+    RETRY_CHOICES, RETRY_LABELS,
 };
-use crate::wallpaper::{WallpaperState, wallpaper_image};
+use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
+use crate::presentation::wallpaper::{WallpaperState, wallpaper_layer};
 
-const DOWNLOAD_QUALITY_CHOICES: [Quality; 4] = [
+pub(crate) const DOWNLOAD_QUALITY_CHOICES: [Quality; 4] = [
     Quality::P1080,
     Quality::P720,
     Quality::P480,
@@ -57,11 +65,48 @@ const MP4_STRENGTH: &str = "汎用性が高く、多くの機器・アプリで�
 const MKV_STRENGTH: &str = "複数の映像・音声・字幕トラックを1つのファイルにまとめられるため、柔軟な収録・編集に向いています。";
 const WEBM_STRENGTH: &str = "軽量で、ブラウザでの再生やWeb配信に適しています。";
 
+#[derive(Clone)]
+pub(crate) struct SettingsPageData {
+    pub(crate) settings: AppSettings,
+    pub(crate) success_sounds: Vec<SoundOption>,
+    pub(crate) error_sounds: Vec<SoundOption>,
+    pub(crate) wallpapers: Vec<WallpaperOption>,
+}
+
+pub(crate) fn load_settings_data(services: &AppServices) -> SettingsPageData {
+    SettingsPageData {
+        settings: services.settings.load(),
+        success_sounds: services.resources.scan_sounds("success"),
+        error_sounds: services.resources.scan_sounds("error"),
+        wallpapers: services.resources.scan_wallpapers(),
+    }
+}
+
+pub(crate) fn initial_wallpaper_source(
+    settings: &AppSettings,
+    wallpapers: &[WallpaperOption],
+) -> Option<WallpaperSource> {
+    let id = settings.wallpaper.as_deref()?;
+    wallpapers
+        .iter()
+        .find(|wallpaper| wallpaper.id == id)
+        .map(|wallpaper| wallpaper.source.clone())
+        .or_else(|| {
+            wallpapers
+                .iter()
+                .find(|wallpaper| matches!(wallpaper.source, WallpaperSource::Bundled(_)))
+                .map(|wallpaper| wallpaper.source.clone())
+        })
+}
+
 /// 設定ページの状態。
 pub struct SettingsPage {
     queue: Entity<QueueModel>,
     wallpaper_state: Entity<WallpaperState>,
     settings: AppSettings,
+    default_destination: String,
+    settings_store: Arc<dyn SettingsStore>,
+    resources: Arc<dyn AppResources>,
 
     success_sounds: Vec<SoundOption>,
     error_sounds: Vec<SoundOption>,
@@ -81,6 +126,7 @@ pub struct SettingsPage {
     destination_input: Entity<TextareaState>,
     hex_invalid: bool,
     shuffle_task: Option<Task<()>>,
+    save_sender: smol::channel::Sender<StagedSettings>,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -89,10 +135,24 @@ impl SettingsPage {
     pub fn new(
         queue: Entity<QueueModel>,
         wallpaper_state: Entity<WallpaperState>,
+        services: AppServices,
+        data: SettingsPageData,
+        save_sender: smol::channel::Sender<StagedSettings>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut settings = AppSettings::load();
+        let AppServices {
+            settings: settings_store,
+            resources,
+            default_destination,
+            ..
+        } = services;
+        let SettingsPageData {
+            mut settings,
+            success_sounds,
+            error_sounds,
+            wallpapers,
+        } = data;
         if !DOWNLOAD_QUALITY_CHOICES
             .iter()
             .any(|choice| choice.index() == settings.quality_index)
@@ -100,10 +160,6 @@ impl SettingsPage {
             settings.quality_index = DEFAULT_QUALITY.index();
         }
         apply_theme(&settings, window, cx);
-
-        let success_sounds = scan_sounds("success");
-        let error_sounds = scan_sounds("error");
-        let wallpapers = scan_wallpapers();
 
         if let Some(id) = settings.wallpaper.as_deref()
             && !wallpapers.iter().any(|wallpaper| wallpaper.id == id)
@@ -184,6 +240,7 @@ impl SettingsPage {
             .map(|wallpaper| wallpaper.source.clone());
         wallpaper_state.update(cx, |state, _| {
             state.source = initial_wallpaper;
+            state.image = None;
             state.opacity = settings.wallpaper_opacity.clamp(0.0, 1.0);
         });
 
@@ -230,7 +287,8 @@ impl SettingsPage {
                 .placeholder("${title}.${ext}")
         });
 
-        let initial_destinations = parse_destinations(&settings.destinations.join("\n"));
+        let initial_destinations =
+            normalize_destinations(&settings.destinations.join("\n"), &default_destination);
         settings.destinations = initial_destinations.clone();
         let destination_text = initial_destinations.join("\n");
         let destination_input = cx.new(|cx| {
@@ -248,11 +306,7 @@ impl SettingsPage {
             },
         );
         queue.update(cx, |model, _| {
-            model.set_destinations(initial_destinations);
-            model.set_quality(Quality::from_index(settings.quality_index));
-            model.set_audio(AudioQuality::from_index(settings.audio_index));
-            model.set_container(Container::from_index(settings.container_index));
-            model.set_retries(settings.retries);
+            crate::application::settings::apply_download_settings(model, &settings);
         });
 
         let success_subscription = cx.subscribe_in(
@@ -331,6 +385,7 @@ impl SettingsPage {
                     .map(|wallpaper| wallpaper.source.clone());
                 this.wallpaper_state.update(cx, |state, cx| {
                     state.source = source;
+                    state.image = None;
                     cx.notify();
                 });
                 this.save(window, cx);
@@ -455,6 +510,9 @@ impl SettingsPage {
             queue,
             wallpaper_state,
             settings,
+            default_destination,
+            settings_store,
+            resources,
             success_sounds,
             error_sounds,
             wallpapers,
@@ -471,6 +529,7 @@ impl SettingsPage {
             destination_input,
             hex_invalid: false,
             shuffle_task: None,
+            save_sender,
             _subscriptions: vec![
                 success_subscription,
                 error_subscription,
@@ -499,7 +558,7 @@ impl SettingsPage {
 
     fn persist_destinations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.destination_input.read(cx).value().to_string();
-        let paths = parse_destinations(&text);
+        let paths = normalize_destinations(&text, &self.default_destination);
         self.settings.destinations = paths.clone();
         self.queue
             .update(cx, |model, _| model.set_destinations(paths));
@@ -509,7 +568,7 @@ impl SettingsPage {
 
     fn sort_destinations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.destination_input.read(cx).value().to_string();
-        let mut paths = parse_destinations(&text);
+        let mut paths = normalize_destinations(&text, &self.default_destination);
         if paths.len() < 2 {
             return;
         }
@@ -573,18 +632,18 @@ impl SettingsPage {
         self.settings.wallpaper = Some(option.id.clone());
         self.wallpaper_state.update(cx, |state, cx| {
             state.source = Some(option.source.clone());
+            state.image = None;
             cx.notify();
         });
         self.wallpaper_select.update(cx, |state, cx| {
             state.set_selected_index(Some(IndexPath::new(index + 1)), window, cx);
         });
-        let _ = self.settings.save();
+        self.save(window, cx);
         cx.notify();
     }
 
     fn reset_filename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.filename_template =
-            crate::app_settings::DEFAULT_FILENAME_TEMPLATE.to_string();
+        self.settings.filename_template = DEFAULT_FILENAME_TEMPLATE.to_string();
         self.filename_input.update(cx, |input, cx| {
             input.set_value(self.settings.filename_template.clone(), window, cx)
         });
@@ -614,13 +673,13 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn save(&self, window: &mut Window, cx: &mut App) {
-        if let Err(error) = self.settings.save() {
-            window.push_notification(
-                Notification::error(format!("設定を保存できませんでした: {error}")),
-                cx,
-            );
-        }
+    fn save(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        let revision = self.settings_store.stage(&self.settings);
+        let staged = StagedSettings {
+            settings: self.settings.clone(),
+            revision,
+        };
+        let _ = self.save_sender.try_send(staged);
     }
 
     fn set_appearance(
@@ -691,7 +750,7 @@ impl SettingsPage {
             return;
         };
 
-        if let Err(error) = play_sound(&option.path) {
+        if let Err(error) = self.resources.play_sound(&option.path) {
             window.push_notification(
                 Notification::error(format!("サウンドを再生できませんでした: {error}")),
                 cx,
@@ -722,7 +781,16 @@ impl SettingsPage {
                 .into_any_element();
         };
 
-        wallpaper_image(cx, &wallpaper.source, ObjectFit::Contain, opacity).unwrap_or_else(|| {
+        let state = self.wallpaper_state.read(cx);
+        let image = state
+            .image
+            .clone()
+            .filter(|_| state.source.as_ref() == Some(&wallpaper.source));
+        if let Some(image) = image {
+            wallpaper_layer(image, ObjectFit::Contain)
+                .opacity(opacity)
+                .into_any_element()
+        } else {
             v_flex()
                 .size_full()
                 .items_center()
@@ -734,7 +802,7 @@ impl SettingsPage {
                         .child("画像を読み込めませんでした"),
                 )
                 .into_any_element()
-        })
+        }
     }
 }
 
@@ -1529,26 +1597,14 @@ impl Render for SettingsPage {
     }
 }
 
-fn parse_destinations(text: &str) -> Vec<String> {
-    let default = default_downloads_dir();
-    let mut paths = Vec::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if line == default || paths.iter().any(|path| path == line) {
-            continue;
-        }
-        paths.push(line.to_string());
-    }
-    paths
-}
-
-fn random_index(bound: usize) -> usize {
+pub(crate) fn random_index(bound: usize) -> usize {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.subsec_nanos() as usize % bound)
         .unwrap_or(0)
 }
 
-fn apply_theme(settings: &AppSettings, window: &mut Window, cx: &mut App) {
+pub(crate) fn apply_theme(settings: &AppSettings, window: &mut Window, cx: &mut App) {
     let mode = match settings.appearance {
         AppearanceMode::Auto => match window.appearance() {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
@@ -1754,14 +1810,16 @@ fn preview_filename(template: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_destinations;
-    use crate::model::default_downloads_dir;
+    use crate::application::settings::normalize_destinations;
 
     #[test]
     fn parses_destination_lines() {
-        let default = default_downloads_dir();
+        let default = "/tmp";
         let text = format!("/tmp/a\n\n {default} \n/tmp/b\n/tmp/a\n");
 
-        assert_eq!(parse_destinations(&text), vec!["/tmp/a", "/tmp/b"]);
+        assert_eq!(
+            normalize_destinations(&text, "/tmp"),
+            vec!["/tmp/a", "/tmp/b"]
+        );
     }
 }

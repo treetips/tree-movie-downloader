@@ -1,7 +1,9 @@
 //! サイトごとに分かれたダウンロードキュー。
 
 use std::path::Path;
+use std::sync::Arc;
 
+use gpui_kit::AppContext as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -15,14 +17,16 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::activity_log::{logs_as_text, render_site_logs};
-use crate::downloader::DownloadManager;
-use crate::file_actions::open_output_file;
-use crate::model::{
-    AudioQuality, Container, DEFAULT_QUALITY, ItemStatus, Quality, QueueEvent, QueueItem,
-    QueueModel, Site, compact_url, display_url,
+use crate::application::download::queue::QueueItem;
+use crate::application::files::FileLauncher;
+use crate::domain::download::{
+    AudioQuality, Container, DEFAULT_QUALITY, ItemStatus, Quality, Site, compact_url, display_url,
 };
-use crate::video_preview::{PreviewSize, VideoPreview};
+use crate::presentation::download::activity_log::{logs_as_text, render_site_logs};
+use crate::presentation::download::download_manager::DownloadManager;
+use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
+use crate::presentation::download::thumbnail::Thumbnail;
+use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 
 const W_STATUS: f32 = 72.;
 const W_URL: f32 = 240.;
@@ -44,10 +48,10 @@ const TABLE_WIDTH: f32 = W_STATUS
     + W_SIZE
     + W_ACTIONS;
 
-#[derive(Clone, Copy)]
 struct SiteControls {
     running: bool,
     updating: bool,
+    files: Arc<dyn FileLauncher>,
 }
 
 /// サイトごとのキュー表を組み立てる。
@@ -56,6 +60,7 @@ pub fn render_queue(
     downloads: &Entity<DownloadManager>,
     running: bool,
     updating: bool,
+    files: Arc<dyn FileLauncher>,
     cx: &mut App,
 ) -> AnyElement {
     let (items, destinations) = {
@@ -76,7 +81,11 @@ pub fn render_queue(
         sections.push(site_section(
             model.clone(),
             downloads.clone(),
-            SiteControls { running, updating },
+            SiteControls {
+                running,
+                updating,
+                files: files.clone(),
+            },
             site,
             site_items,
             &destinations,
@@ -105,7 +114,11 @@ fn site_section(
     destinations: &[String],
     cx: &mut App,
 ) -> AnyElement {
-    let SiteControls { running, updating } = controls;
+    let SiteControls {
+        running,
+        updating,
+        files,
+    } = controls;
     let active = items
         .iter()
         .filter(|item| item.status() == ItemStatus::Downloading)
@@ -249,7 +262,16 @@ fn site_section(
 
     let rows: Vec<AnyElement> = items
         .into_iter()
-        .map(|item| queue_row(model.clone(), item, destinations, running, cx))
+        .map(|item| {
+            queue_row(
+                model.clone(),
+                item,
+                destinations,
+                running,
+                files.clone(),
+                cx,
+            )
+        })
         .collect();
 
     let log_panel = v_flex()
@@ -422,11 +444,13 @@ fn queue_row(
     item: QueueItem,
     destinations: &[String],
     running: bool,
+    files: Arc<dyn FileLauncher>,
     cx: &mut App,
 ) -> AnyElement {
     let border = status_border_color(item.status(), cx);
     let access = settings_access(item.status());
     let row_model = model.clone();
+    let thumbnail = model.read(cx).thumbnail(item.id()).cloned();
 
     h_flex()
         .w_full()
@@ -436,7 +460,10 @@ fn queue_row(
         .border_color(border)
         .hover(|this| this.bg(cx.theme().list_hover))
         .child(cell(status_cell(&item, cx), W_STATUS))
-        .child(flexible_cell(url_cell(&item, cx), W_URL))
+        .child(flexible_cell(
+            url_cell(&item, thumbnail.as_ref(), cx),
+            W_URL,
+        ))
         .child(cell(
             quality_menu(row_model.clone(), &item, access, cx),
             W_QUALITY,
@@ -455,7 +482,10 @@ fn queue_row(
         ))
         .child(cell(progress_cell(&item, cx), W_PROGRESS))
         .child(cell(size_cell(&item, cx), W_SIZE))
-        .child(cell(actions_cell(row_model, &item, running), W_ACTIONS))
+        .child(cell(
+            actions_cell(row_model, &item, running, files),
+            W_ACTIONS,
+        ))
         .into_any_element()
 }
 
@@ -757,8 +787,8 @@ fn status_cell(item: &QueueItem, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn url_cell(item: &QueueItem, cx: &App) -> AnyElement {
-    if let Some(preview) = VideoPreview::from_item(item, PreviewSize::Row) {
+fn url_cell(item: &QueueItem, thumbnail: Option<&Thumbnail>, cx: &App) -> AnyElement {
+    if let Some(preview) = VideoPreview::from_item(item, thumbnail, PreviewSize::Row) {
         return preview.into_any_element();
     }
 
@@ -781,7 +811,7 @@ fn url_cell(item: &QueueItem, cx: &App) -> AnyElement {
                     .text_xs()
                     .text_color(cx.theme().danger)
                     .truncate()
-                    .child(error.clone()),
+                    .child(SharedString::from(error.as_ref())),
             )
         })
         .into_any_element()
@@ -1056,7 +1086,9 @@ fn progress_cell(item: &QueueItem, cx: &App) -> AnyElement {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(format!("{progress:.0}%"))
-                .when_some(item.eta().cloned(), |this, eta| this.child(eta)),
+                .when_some(item.eta(), |this, eta| {
+                    this.child(SharedString::from(eta.as_ref()))
+                }),
         )
         .into_any_element()
 }
@@ -1072,7 +1104,7 @@ fn size_cell(item: &QueueItem, cx: &App) -> AnyElement {
                 .whitespace_nowrap()
                 .text_xs()
                 .text_color(cx.theme().foreground)
-                .child(item.downloaded().clone()),
+                .child(SharedString::from(item.downloaded().as_ref())),
         )
         .child(
             div()
@@ -1104,7 +1136,12 @@ impl ItemActions {
     }
 }
 
-fn actions_cell(model: Entity<QueueModel>, item: &QueueItem, running: bool) -> AnyElement {
+fn actions_cell(
+    model: Entity<QueueModel>,
+    item: &QueueItem,
+    running: bool,
+    files: Arc<dyn FileLauncher>,
+) -> AnyElement {
     let retry_model = model.clone();
     let remove_model = model.clone();
     let retry_id = item.id();
@@ -1171,14 +1208,26 @@ fn actions_cell(model: Entity<QueueModel>, item: &QueueItem, running: bool) -> A
                     .tooltip("既定のアプリで再生")
                     .accessibility_label(format!("再生: {}", compact_url(item.url())))
                     .on_click(move |_, window, cx| {
-                        if let Err(error) = open_output_file(&path) {
-                            window.push_notification(
-                                Notification::error(format!(
-                                    "ファイルを再生できませんでした: {error}"
-                                )),
-                                cx,
-                            );
-                        }
+                        let window_handle = window.window_handle();
+                        let files = files.clone();
+                        let path = path.clone();
+                        cx.spawn(async move |cx| {
+                            let result = cx
+                                .background_spawn(async move { files.open_output_file(&path) })
+                                .await;
+                            if let Err(error) = result {
+                                cx.update_window(window_handle, |_, window, cx| {
+                                    window.push_notification(
+                                        Notification::error(format!(
+                                            "ファイルを再生できませんでした: {error}"
+                                        )),
+                                        cx,
+                                    );
+                                })
+                                .ok();
+                            }
+                        })
+                        .detach();
                     }),
             )
         })
@@ -1187,7 +1236,9 @@ fn actions_cell(model: Entity<QueueModel>, item: &QueueItem, running: bool) -> A
 
 #[cfg(test)]
 mod tests {
-    use super::{ItemActions, ItemStatus, can_start_site, open_output_file};
+    use super::{ItemActions, ItemStatus, can_start_site};
+    use crate::application::files::FileLauncher;
+    use crate::infrastructure::file_actions::MacFileLauncher;
 
     #[test]
     fn running_disables_queue_mutations_but_allows_completed_playback() {
@@ -1280,6 +1331,7 @@ mod tests {
     #[test]
     fn opening_a_missing_output_file_returns_an_error() {
         let path = std::env::temp_dir().join(format!("tmd-missing-{}.mp4", std::process::id()));
-        assert!(open_output_file(path.to_str().unwrap()).is_err());
+        let files = MacFileLauncher::new();
+        assert!(files.open_output_file(path.to_str().unwrap()).is_err());
     }
 }

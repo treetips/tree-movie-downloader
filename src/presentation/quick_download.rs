@@ -1,6 +1,7 @@
 //! 動画URLを1件入力してすぐにダウンロードする画面。
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gpui_kit::AppContext as _;
 use gpui_kit::Focusable as _;
@@ -23,16 +24,20 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div};
 
-use crate::downloader::DownloadManager;
-use crate::file_actions::{open_output_file, open_output_folder};
-use crate::model::{
-    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, ItemStatus, Quality, QueueEvent, QueueItem, QueueModel, compact_url,
-    resolve_container,
+use crate::application::download::queue::QueueItem;
+use crate::application::download::quick::{
+    QuickAction, action as quick_action, redownload_id, requires_authentication, status_label,
 };
-use crate::quick_url::{QuickUrlError, validate_quick_url};
-use crate::update_controller::UpdateController;
-use crate::video_preview::{PreviewSize, VideoPreview};
+use crate::application::download::quick_url::{QuickUrlError, validate_quick_url};
+use crate::application::files::FileLauncher;
+use crate::domain::download::{
+    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
+    DEFAULT_QUALITY, ItemStatus, Quality, compact_url, resolve_container,
+};
+use crate::presentation::download::download_manager::DownloadManager;
+use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
+use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
+use crate::presentation::updates::controller::UpdateController;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QuickDownloadEvent {
@@ -42,31 +47,11 @@ pub(crate) enum QuickDownloadEvent {
 
 impl EventEmitter<QuickDownloadEvent> for QuickDownloadView {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum QuickAction {
-    Start,
-    Redownload,
-    Cancel,
-    Retry,
-    Resume,
-}
-
-impl QuickAction {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Start => "ダウンロード",
-            Self::Redownload => "再ダウンロード",
-            Self::Cancel => "キャンセル",
-            Self::Retry => "再試行",
-            Self::Resume => "開始",
-        }
-    }
-}
-
 pub struct QuickDownloadView {
     queue: Entity<QueueModel>,
     downloads: Entity<DownloadManager>,
     updates: Entity<UpdateController>,
+    files: Arc<dyn FileLauncher>,
     url_input: Entity<InputState>,
     destination: Entity<SelectState<SearchableVec<SharedString>>>,
     quality: Entity<SelectState<Vec<&'static str>>>,
@@ -88,6 +73,7 @@ impl QuickDownloadView {
         queue: Entity<QueueModel>,
         downloads: Entity<DownloadManager>,
         updates: Entity<UpdateController>,
+        files: Arc<dyn FileLauncher>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -189,7 +175,7 @@ impl QuickDownloadView {
                 QueueEvent::ContainerDefaultChanged(container) => {
                     this.sync_container_default(*container, window, cx);
                 }
-                QueueEvent::Changed => {}
+                QueueEvent::Changed => this.sync_download_defaults(window, cx),
             },
         );
 
@@ -197,6 +183,7 @@ impl QuickDownloadView {
             queue,
             downloads,
             updates,
+            files,
             url_input,
             destination,
             quality,
@@ -222,6 +209,22 @@ impl QuickDownloadView {
 
     pub fn focus_url(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.url_input.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn sync_download_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (quality, audio, container) = {
+            let settings = self.queue.read(cx).settings();
+            (settings.quality(), settings.audio(), settings.container())
+        };
+        if quality != self.default_quality {
+            self.sync_quality_default(quality, window, cx);
+        }
+        if audio != self.default_audio {
+            self.sync_audio_default(audio, window, cx);
+        }
+        if container != self.default_container {
+            self.sync_container_default(container, window, cx);
+        }
     }
 
     pub fn sync_destinations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -251,25 +254,10 @@ impl QuickDownloadView {
     }
 
     fn action(&self, cx: &Context<Self>) -> QuickAction {
-        let Some(job) = self.current_job(cx) else {
-            return QuickAction::Start;
-        };
-        if job.status() == ItemStatus::Downloading {
-            return QuickAction::Cancel;
-        }
+        let job = self.current_job(cx);
         let url = self.url_input.read(cx).value();
-        if job.url().as_ref() == url.trim() {
-            match job.status() {
-                ItemStatus::Queued => QuickAction::Resume,
-                ItemStatus::Failed | ItemStatus::Paused => QuickAction::Retry,
-                ItemStatus::Completed | ItemStatus::Skipped => QuickAction::Redownload,
-                _ => QuickAction::Start,
-            }
-        } else if redownload_id(self.queue.read(cx), url.trim()).is_some() {
-            QuickAction::Redownload
-        } else {
-            QuickAction::Start
-        }
+        let has_completed_url = redownload_id(self.queue.read(cx).items(), &url).is_some();
+        quick_action(job.as_ref(), &url, has_completed_url)
     }
 
     pub fn start_or_cancel(&mut self, updating: bool, cx: &mut Context<Self>) {
@@ -343,7 +331,7 @@ impl QuickDownloadView {
             return;
         }
         let redownload_id = if self.queue.read(cx).has_url(&url) {
-            let id = redownload_id(self.queue.read(cx), &url);
+            let id = redownload_id(self.queue.read(cx).items(), &url);
             let Some(id) = id else {
                 self.validation_error = None;
                 self.action_error = Some("このURLはすでにキューに追加されています。".into());
@@ -804,6 +792,7 @@ impl QuickDownloadView {
         };
 
         let status = job.status();
+        let thumbnail = self.queue.read(cx).thumbnail(job.id()).cloned();
         let progress = job.progress().clamp(0.0, 100.0);
         let mut panel = v_flex()
             .w_full()
@@ -852,7 +841,9 @@ impl QuickDownloadView {
                         .text_color(cx.theme().muted_foreground)
                         .child(format!("{progress:.0}%"))
                         .child(format!("{} / {}", job.downloaded(), job.total()))
-                        .when_some(job.eta().cloned(), |this, eta| this.child(eta)),
+                        .when_some(job.eta(), |this, eta| {
+                            this.child(SharedString::from(eta.as_ref()))
+                        }),
                 );
         }
 
@@ -889,7 +880,7 @@ impl QuickDownloadView {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(error.clone()),
+                        .child(SharedString::from(error.as_ref())),
                 );
             }
             if requires_authentication(&error) {
@@ -909,7 +900,9 @@ impl QuickDownloadView {
         }
 
         if matches!(status, ItemStatus::Completed | ItemStatus::Skipped) {
-            if let Some(preview) = VideoPreview::from_item(job, PreviewSize::Card) {
+            if let Some(preview) =
+                VideoPreview::from_item(job, thumbnail.as_ref(), PreviewSize::Card)
+            {
                 panel = panel.child(preview);
             }
             let output_path = job.output_path().map(str::to_string);
@@ -918,22 +911,38 @@ impl QuickDownloadView {
                 .and_then(|path| Path::new(path).parent())
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_else(|| job.destination().to_string());
+            let files = self.files.clone();
             let mut actions = h_flex().gap_2();
             if let Some(path) = output_path {
                 let play_path = path.clone();
+                let play_files = files.clone();
                 actions = actions.child(
                     Button::new(("quick-play", job.id()))
                         .icon(IconName::Play)
                         .label("再生")
                         .on_click(move |_, window, cx| {
-                            if let Err(error) = open_output_file(&play_path) {
-                                window.push_notification(
-                                    Notification::error(format!(
-                                        "ファイルを再生できませんでした: {error}"
-                                    )),
-                                    cx,
-                                );
-                            }
+                            let window_handle = window.window_handle();
+                            let play_files = play_files.clone();
+                            let play_path = play_path.clone();
+                            cx.spawn(async move |cx| {
+                                let result = cx
+                                    .background_spawn(async move {
+                                        play_files.open_output_file(&play_path)
+                                    })
+                                    .await;
+                                if let Err(error) = result {
+                                    cx.update_window(window_handle, |_, window, cx| {
+                                        window.push_notification(
+                                            Notification::error(format!(
+                                                "ファイルを再生できませんでした: {error}"
+                                            )),
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                                }
+                            })
+                            .detach();
                         }),
                 );
             }
@@ -942,12 +951,26 @@ impl QuickDownloadView {
                     .icon(IconName::FolderOpen)
                     .label("保存先を開く")
                     .on_click(move |_, window, cx| {
-                        if let Err(error) = open_output_folder(&folder) {
-                            window.push_notification(
-                                Notification::error(format!("保存先を開けませんでした: {error}")),
-                                cx,
-                            );
-                        }
+                        let window_handle = window.window_handle();
+                        let files = files.clone();
+                        let folder = folder.clone();
+                        cx.spawn(async move |cx| {
+                            let result = cx
+                                .background_spawn(async move { files.open_output_folder(&folder) })
+                                .await;
+                            if let Err(error) = result {
+                                cx.update_window(window_handle, |_, window, cx| {
+                                    window.push_notification(
+                                        Notification::error(format!(
+                                            "保存先を開けませんでした: {error}"
+                                        )),
+                                        cx,
+                                    );
+                                })
+                                .ok();
+                            }
+                        })
+                        .detach();
                     }),
             );
             panel = panel.child(actions);
@@ -967,17 +990,6 @@ impl Render for QuickDownloadView {
     }
 }
 
-fn redownload_id(model: &QueueModel, url: &str) -> Option<u64> {
-    model
-        .items()
-        .iter()
-        .find(|item| {
-            item.url().as_ref() == url.trim()
-                && matches!(item.status(), ItemStatus::Completed | ItemStatus::Skipped)
-        })
-        .map(|item| item.id())
-}
-
 fn status_color(status: ItemStatus, cx: &gpui_kit::App) -> gpui_kit::Hsla {
     match status {
         ItemStatus::Completed => cx.theme().success,
@@ -988,34 +1000,13 @@ fn status_color(status: ItemStatus, cx: &gpui_kit::App) -> gpui_kit::Hsla {
     }
 }
 
-fn status_label(job: &QueueItem) -> &'static str {
-    match job.status() {
-        ItemStatus::Queued => "開始待ち",
-        ItemStatus::Downloading if job.progress() <= 0.0 && job.is_downloaded_unknown() => "取得中",
-        ItemStatus::Downloading if job.progress() >= 100.0 => "変換中",
-        ItemStatus::Downloading => "ダウンロード中",
-        ItemStatus::Paused => "一時停止",
-        ItemStatus::Completed => "完了",
-        ItemStatus::Failed => "失敗",
-        ItemStatus::Skipped => "保存済み",
-    }
-}
-
-fn requires_authentication(error: &str) -> bool {
-    let error = error.to_ascii_lowercase();
-    error.contains("認証")
-        || error.contains("sign in")
-        || error.contains("not a bot")
-        || error.contains("cookies")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DEFAULT_AUDIO, DEFAULT_CONTAINER, DEFAULT_QUALITY};
+    use crate::domain::download::{DEFAULT_AUDIO, DEFAULT_CONTAINER, DEFAULT_QUALITY};
 
     fn job(status: ItemStatus, url: &str) -> QueueItem {
-        let mut model = QueueModel::new();
+        let mut model = QueueModel::new("/tmp".to_string());
         let id = model
             .add_single_url(
                 url,
@@ -1060,7 +1051,7 @@ mod tests {
 
     #[test]
     fn completed_urls_can_be_found_even_when_they_are_not_the_current_job() {
-        let mut model = QueueModel::new();
+        let mut model = QueueModel::new("/tmp".to_string());
         let first = model
             .add_single_url(
                 "https://example.com/a",
@@ -1081,8 +1072,11 @@ mod tests {
             )
             .expect("add second URL");
 
-        assert_eq!(redownload_id(&model, "https://example.com/a"), Some(first));
-        assert_eq!(redownload_id(&model, "https://example.com/b"), None);
+        assert_eq!(
+            redownload_id(model.items(), "https://example.com/a"),
+            Some(first)
+        );
+        assert_eq!(redownload_id(model.items(), "https://example.com/b"), None);
     }
 
     #[test]

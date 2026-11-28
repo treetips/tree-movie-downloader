@@ -1,6 +1,6 @@
 //! かんたんダウンロードで受け付ける動画URLの検証。
 
-use crate::model::is_http_url;
+use crate::domain::download::is_http_url;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QuickUrlError {

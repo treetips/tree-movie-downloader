@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::application::files::FileLauncher;
+
 pub(crate) fn expand_path(path: &str) -> PathBuf {
     if path == "~" {
         return std::env::var_os("HOME")
@@ -36,6 +38,24 @@ pub(crate) fn open_output_folder(path: &str) -> Result<(), String> {
     }
 
     open_with_default_app(&path)
+}
+
+pub struct MacFileLauncher;
+
+impl MacFileLauncher {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl FileLauncher for MacFileLauncher {
+    fn open_output_file(&self, path: &str) -> Result<(), String> {
+        open_output_file(path)
+    }
+
+    fn open_output_folder(&self, path: &str) -> Result<(), String> {
+        open_output_folder(path)
+    }
 }
 
 fn open_with_default_app(path: &Path) -> Result<(), String> {
