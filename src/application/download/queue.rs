@@ -1,6 +1,7 @@
 //! ダウンロードキューの状態と状態遷移。
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Local;
@@ -623,6 +624,13 @@ impl Queue {
             .count()
     }
 
+    pub fn skipped_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.status == ItemStatus::Skipped)
+            .count()
+    }
+
     pub fn overall_progress(&self) -> f32 {
         if self.items.is_empty() {
             return 0.0;
@@ -1101,6 +1109,11 @@ impl Queue {
         item.eta = None;
         item.error = None;
         item.output_path = Some(path.into());
+        if item.title.is_none() {
+            item.title = Path::new(path)
+                .file_stem()
+                .map(|stem| Arc::from(stem.to_string_lossy().as_ref()));
+        }
         item.downloaded = UNKNOWN_PROGRESS.into();
         item.total = UNKNOWN_PROGRESS.into();
         let site = item.site;
@@ -1216,6 +1229,23 @@ mod tests {
 
         let item = model.items().last().unwrap();
         assert_eq!(item.title().unwrap().as_ref(), "動画タイトル");
+    }
+
+    #[test]
+    fn skipped_item_without_title_uses_the_file_name_without_extension() {
+        let mut model = Queue::new(default_downloads_dir());
+        model.add_urls_with(
+            "https://example.com/video",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            &default_downloads_dir(),
+        );
+        let id = model.items().last().unwrap().id();
+        model.skip_already_downloaded(id, "/tmp/downloads/example [abc123].mp4");
+
+        let item = model.items().last().unwrap();
+        assert_eq!(item.title().unwrap().as_ref(), "example [abc123]");
     }
 
     #[test]

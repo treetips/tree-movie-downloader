@@ -25,7 +25,6 @@ use crate::domain::download::{
 use crate::presentation::download::activity_log::{logs_as_text, render_site_logs};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
-use crate::presentation::download::thumbnail::Thumbnail;
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 
 const W_STATUS: f32 = 72.;
@@ -450,7 +449,6 @@ fn queue_row(
     let border = status_border_color(item.status(), cx);
     let access = settings_access(item.status());
     let row_model = model.clone();
-    let thumbnail = model.read(cx).thumbnail(item.id()).cloned();
 
     h_flex()
         .w_full()
@@ -460,10 +458,7 @@ fn queue_row(
         .border_color(border)
         .hover(|this| this.bg(cx.theme().list_hover))
         .child(cell(status_cell(&item, cx), W_STATUS))
-        .child(flexible_cell(
-            url_cell(&item, thumbnail.as_ref(), cx),
-            W_URL,
-        ))
+        .child(flexible_cell(url_cell(&item, cx), W_URL))
         .child(cell(
             quality_menu(row_model.clone(), &item, access, cx),
             W_QUALITY,
@@ -787,8 +782,8 @@ fn status_cell(item: &QueueItem, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn url_cell(item: &QueueItem, thumbnail: Option<&Thumbnail>, cx: &App) -> AnyElement {
-    if let Some(preview) = VideoPreview::from_item(item, thumbnail, PreviewSize::Row) {
+fn url_cell(item: &QueueItem, cx: &App) -> AnyElement {
+    if let Some(preview) = VideoPreview::from_item(item, PreviewSize::Row) {
         return preview.into_any_element();
     }
 

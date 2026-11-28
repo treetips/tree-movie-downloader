@@ -178,6 +178,7 @@ impl QueueModel {
             && self.queue.item(id).and_then(|item| item.thumbnail_url()) == Some(url)
     }
 
+    #[allow(dead_code)]
     pub fn thumbnail(&self, id: u64) -> Option<&Thumbnail> {
         let item = self.queue.item(id)?;
         if !matches!(item.status(), ItemStatus::Completed | ItemStatus::Skipped) {

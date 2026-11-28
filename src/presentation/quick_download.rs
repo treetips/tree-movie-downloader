@@ -792,7 +792,6 @@ impl QuickDownloadView {
         };
 
         let status = job.status();
-        let thumbnail = self.queue.read(cx).thumbnail(job.id()).cloned();
         let progress = job.progress().clamp(0.0, 100.0);
         let mut panel = v_flex()
             .w_full()
@@ -900,9 +899,7 @@ impl QuickDownloadView {
         }
 
         if matches!(status, ItemStatus::Completed | ItemStatus::Skipped) {
-            if let Some(preview) =
-                VideoPreview::from_item(job, thumbnail.as_ref(), PreviewSize::Card)
-            {
+            if let Some(preview) = VideoPreview::from_item(job, PreviewSize::Card) {
                 panel = panel.child(preview);
             }
             let output_path = job.output_path().map(str::to_string);
