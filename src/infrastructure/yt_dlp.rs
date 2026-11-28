@@ -1,98 +1,60 @@
-//! yt-dlp の実行と、サイトごとのダウンロード制御。
+//! yt-dlp のプロセス実行、出力解析、リトライ、キャンセル。
 
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::{AppContext as _, AsyncApp, Context, Entity, SharedString};
 use serde::Deserialize;
 
-use crate::app_settings::{
-    APP_NAME, AppSettings, DEFAULT_FILENAME_TEMPLATE, play_sound, scan_sounds,
+use crate::application::download::engine::{
+    ActiveDownload, CompletionReporter, DownloadEngine, DownloadEvent, DownloadTask,
+    TerminalFeedback,
 };
-use crate::file_actions::expand_path;
-use crate::model::{
-    AudioQuality, Container, ItemStatus, Quality, QueueEvent, QueueItem, QueueModel, Site,
-    compact_url,
-};
-use crate::thumbnail::load_thumbnail;
-use crate::tools::{ToolPaths, is_executable_file};
+use crate::application::settings::{AppResources, SettingsStore};
+use crate::domain::app::APP_NAME;
+use crate::domain::download::{AudioQuality, Container, Quality, compact_url};
+use crate::infrastructure::file_actions::expand_path;
+use crate::infrastructure::tools::{ToolPaths, is_executable_file};
 
 /// 出力がこの時間途切れたら、yt-dlpが固まったとみなして停止する。
-///
-/// 進捗はダウンロード中に頻繁に出るが、ffmpegによる変換中は完了まで
-/// 出力が止まることがあるため、変換時間を見込んで長めにしている。
 const IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// サイトごとのダウンロード制御。
-pub struct DownloadManager {
-    queue: Entity<QueueModel>,
-    active: HashMap<Site, ActiveDownload>,
-    expanded_logs: HashSet<Site>,
+pub(crate) struct YtDlpEngine;
+
+impl YtDlpEngine {
+    pub(crate) fn new() -> Self {
+        Self
+    }
 }
 
-struct ActiveDownload {
-    id: u64,
-    cancel: Arc<AtomicBool>,
-    pid: Arc<AtomicU32>,
-}
+impl DownloadEngine for YtDlpEngine {
+    fn cookies_from_browser(&self) -> Option<String> {
+        env_cookies_from_browser()
+    }
 
-#[derive(Clone)]
-struct DownloadTask {
-    id: u64,
-    url: SharedString,
-    quality: Quality,
-    audio: AudioQuality,
-    container: Container,
-    destination: String,
-    filename_template: String,
-    cookies_from_browser: Option<String>,
-    retries: usize,
-    single_item: bool,
-    force: bool,
-}
+    fn cancel(&self, active: &ActiveDownload) {
+        cancel_active(active);
+    }
 
-enum DownloadEvent {
-    Progress {
-        id: u64,
-        percent: f32,
-        downloaded: String,
-        total: String,
-        eta: Option<String>,
-    },
-    Completed {
-        id: u64,
-        url: String,
-        path: Option<String>,
-    },
-    Failed {
-        id: u64,
-        url: String,
-        error: String,
-    },
-    Skipped {
-        id: u64,
-        path: String,
-        title: Option<String>,
-        thumbnail_url: Option<String>,
-    },
-    Metadata {
-        id: u64,
-        title: Option<String>,
-        thumbnail_url: Option<String>,
-    },
-    Warning {
-        id: u64,
-        message: String,
-    },
-    Cancelled {
-        id: u64,
-    },
+    fn run(
+        &self,
+        task: DownloadTask,
+        cancel: Arc<AtomicBool>,
+        pid: Arc<AtomicU32>,
+        events: smol::channel::Sender<DownloadEvent>,
+        finished: Arc<AtomicBool>,
+    ) {
+        run_worker(task, cancel, pid, events, finished.clone());
+        finished.store(true, Ordering::SeqCst);
+    }
 }
 
 enum RunOutcome {
@@ -118,361 +80,6 @@ struct ExistingDownload {
     title: Option<String>,
     thumbnail_url: Option<String>,
 }
-
-impl DownloadManager {
-    pub fn new(queue: Entity<QueueModel>) -> Self {
-        Self {
-            queue,
-            active: HashMap::new(),
-            expanded_logs: HashSet::new(),
-        }
-    }
-
-    /// サイトの開始・一時停止を切り替える。
-    pub fn toggle_site(&mut self, site: Site, cx: &mut Context<Self>) {
-        if self.active.contains_key(&site) {
-            self.cancel_site(site);
-            return;
-        }
-        if self.queue.read(cx).site_is_running(site) {
-            self.queue.update(cx, |model, cx| {
-                model.pause_site(site);
-                cx.emit(QueueEvent::Changed);
-                cx.notify();
-            });
-            return;
-        }
-        self.start_site(site, cx);
-    }
-
-    /// 待機中・一時停止の項目があるサイトを開始する。ツールバーの `開始する` から使う。
-    pub fn start_pending_sites(&mut self, cx: &mut Context<Self>) {
-        for site in Site::ALL {
-            let has_pending = self.queue.read(cx).items().iter().any(|item| {
-                item.site() == site
-                    && matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued)
-            });
-            if has_pending {
-                self.start_site(site, cx);
-            }
-        }
-    }
-
-    pub fn log_expanded(&self, site: Site) -> bool {
-        self.expanded_logs.contains(&site)
-    }
-
-    pub fn toggle_log(&mut self, site: Site, cx: &mut Context<Self>) {
-        if !self.expanded_logs.insert(site) {
-            self.expanded_logs.remove(&site);
-        }
-        cx.notify();
-    }
-
-    /// 全サイトを開始・一時停止する。キーボードショートカット用。
-    pub fn toggle_all(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active
-            .values()
-            .any(|active| !active.cancel.load(Ordering::SeqCst))
-            || self.queue.read(cx).active_item().is_some()
-        {
-            for site in self.active.keys().copied().collect::<Vec<_>>() {
-                self.cancel_site(site);
-            }
-            self.queue.update(cx, |model, cx| {
-                model.set_running(false);
-                cx.emit(QueueEvent::Changed);
-                cx.notify();
-            });
-        } else {
-            for site in Site::ALL {
-                self.start_site(site, cx);
-            }
-        }
-    }
-
-    /// 実行中のプロセスを停止する。キュー項目自体は削除しない。
-    pub fn cancel_site(&mut self, site: Site) {
-        if let Some(active) = self.active.get(&site) {
-            cancel_active(active);
-        }
-    }
-
-    /// 指定した項目を直接開始する。完了後に同サイトの後続項目は自動開始しない。
-    pub fn start_item(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
-        self.start_item_with_force(id, false, cx)
-    }
-
-    /// 待機中・一時停止中の項目を、既存ファイルの上書きを許可して開始する。
-    ///
-    /// 完了・スキップ済み項目は、呼び出し側で先に再ダウンロード用の項目へ
-    /// 置き換えてから、その新しい識別子を渡す必要がある。
-    pub fn start_forced_item(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
-        self.start_item_with_force(id, true, cx)
-    }
-
-    fn start_item_with_force(&mut self, id: u64, force: bool, cx: &mut Context<Self>) -> bool {
-        let Some(item) = self.queue.read(cx).item(id) else {
-            return false;
-        };
-        if !matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued) {
-            return false;
-        }
-        self.start_task(item.site(), Some(id), false, force, cx)
-    }
-
-    /// 現在実行中の指定項目だけをキャンセルする。
-    pub fn cancel_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(item) = self.queue.read(cx).item(id) else {
-            return Err("キャンセル対象の項目が見つかりません。".into());
-        };
-        if item.status() != ItemStatus::Downloading {
-            return Err("実行中の項目だけをキャンセルできます。".into());
-        }
-        let site = item.site();
-        let Some(active) = self.active.get(&site) else {
-            return Err("実行中のプロセスが見つかりません。".into());
-        };
-        if active.id != id {
-            return Err("指定した項目は現在実行中ではありません。".into());
-        }
-        cancel_active(active);
-        Ok(())
-    }
-
-    fn start_site(&mut self, site: Site, cx: &mut Context<Self>) {
-        let _ = self.start_task(site, None, true, false, cx);
-    }
-
-    fn start_task(
-        &mut self,
-        site: Site,
-        id: Option<u64>,
-        continue_site: bool,
-        force: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.active.contains_key(&site) || self.queue.read(cx).site_is_running(site) {
-            return false;
-        }
-
-        let settings = AppSettings::load();
-        let filename_template = if settings.filename_template.trim().is_empty() {
-            DEFAULT_FILENAME_TEMPLATE.to_string()
-        } else {
-            settings.filename_template.clone()
-        };
-        let cookies_from_browser = env_cookies_from_browser().or_else(|| {
-            settings
-                .cookies_from_browser
-                .yt_dlp_value()
-                .map(str::to_string)
-        });
-        let retries = self.queue.read(cx).settings().retries().max(1);
-
-        let task = self.queue.update(cx, |model, cx| {
-            let item = match id {
-                Some(id) => model.take_item_for_site(site, id),
-                None => model.take_next_for_site(site),
-            }?;
-            cx.emit(QueueEvent::Changed);
-            cx.notify();
-            Some(task_from_item(
-                item,
-                filename_template,
-                cookies_from_browser,
-                retries,
-                force,
-            ))
-        });
-        let Some(task) = task else {
-            return false;
-        };
-
-        let (tx, rx) = smol::channel::unbounded::<DownloadEvent>();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let pid = Arc::new(AtomicU32::new(0));
-        self.active.insert(
-            site,
-            ActiveDownload {
-                id: task.id,
-                cancel: cancel.clone(),
-                pid: pid.clone(),
-            },
-        );
-        cx.notify();
-
-        let worker_task = task.clone();
-        let worker_tx = tx.clone();
-        thread::spawn(move || {
-            run_worker(worker_task, cancel, pid, worker_tx);
-        });
-
-        let queue = self.queue.clone();
-        let manager = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            let mut should_start_next = false;
-            while let Ok(event) = rx.recv().await {
-                let feedback = terminal_feedback(&event);
-                match event {
-                    DownloadEvent::Progress {
-                        id,
-                        percent,
-                        downloaded,
-                        total,
-                        eta,
-                    } => {
-                        queue.update(cx, |model, cx| {
-                            model.set_item_progress(
-                                id,
-                                percent,
-                                downloaded.into(),
-                                total.into(),
-                                eta.map(Into::into),
-                            );
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                    }
-                    DownloadEvent::Completed { id, path, .. } => {
-                        queue.update(cx, |model, cx| {
-                            model.complete_item(id, path.as_deref());
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                        report_terminal_feedback(feedback);
-                        should_start_next = true;
-                        break;
-                    }
-                    DownloadEvent::Failed { id, error, .. } => {
-                        queue.update(cx, |model, cx| {
-                            model.fail_item(id, error);
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                        report_terminal_feedback(feedback);
-                        should_start_next = true;
-                        break;
-                    }
-                    DownloadEvent::Skipped {
-                        id,
-                        path,
-                        title,
-                        thumbnail_url,
-                    } => {
-                        queue.update(cx, |model, cx| {
-                            model.set_item_metadata(id, title.as_deref(), thumbnail_url.as_deref());
-                            model.skip_already_downloaded(id, &path);
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                        if let Some(url) = thumbnail_url.filter(|url| !url.trim().is_empty()) {
-                            spawn_thumbnail_load(queue.clone(), id, url, cx);
-                        }
-                        report_terminal_feedback(feedback);
-                        should_start_next = true;
-                        break;
-                    }
-                    DownloadEvent::Metadata {
-                        id,
-                        title,
-                        thumbnail_url,
-                    } => {
-                        queue.update(cx, |model, cx| {
-                            model.set_item_metadata(id, title.as_deref(), thumbnail_url.as_deref());
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                        if let Some(url) = thumbnail_url.filter(|url| !url.trim().is_empty()) {
-                            spawn_thumbnail_load(queue.clone(), id, url, cx);
-                        }
-                    }
-                    DownloadEvent::Warning { id, message } => {
-                        queue.update(cx, |model, cx| {
-                            model.warn_item(id, message);
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                    }
-                    DownloadEvent::Cancelled { id } => {
-                        queue.update(cx, |model, cx| {
-                            model.pause_item(id);
-                            cx.emit(QueueEvent::Changed);
-                            cx.notify();
-                        });
-                        break;
-                    }
-                }
-            }
-
-            let _ = manager.update(cx, |manager, cx| {
-                manager.active.remove(&site);
-                if should_start_next && continue_site {
-                    manager.start_site(site, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        true
-    }
-}
-
-fn spawn_thumbnail_load(queue: Entity<QueueModel>, id: u64, url: String, cx: &mut AsyncApp) {
-    let thumbnail_queue = queue.clone();
-    cx.spawn(async move |cx| {
-        let thumbnail_url = url.clone();
-        let image = cx
-            .background_spawn(async move { load_thumbnail(&thumbnail_url) })
-            .await;
-        match image {
-            Ok(image) => {
-                thumbnail_queue.update(cx, |model, cx| {
-                    if model.set_item_thumbnail(id, &url, image) {
-                        cx.emit(QueueEvent::Changed);
-                        cx.notify();
-                    }
-                });
-            }
-            Err(error) => {
-                thumbnail_queue.update(cx, |model, cx| {
-                    model.info_item(id, format!("サムネイルを表示できません: {error}"));
-                    cx.emit(QueueEvent::Changed);
-                    cx.notify();
-                });
-            }
-        }
-    })
-    .detach();
-}
-
-fn task_from_item(
-    item: QueueItem,
-    filename_template: String,
-    cookies_from_browser: Option<String>,
-    retries: usize,
-    force: bool,
-) -> DownloadTask {
-    DownloadTask {
-        id: item.id(),
-        url: item.url().clone(),
-        quality: item.quality(),
-        audio: item.audio(),
-        container: item.container(),
-        destination: item.destination().to_string(),
-        filename_template,
-        cookies_from_browser,
-        retries,
-        single_item: item.is_single_item(),
-        force,
-    }
-}
-
-/// 動画URLに `list=` が付いていても、意図しないミックス全体を取得しない。
-///
-/// プレイリストURL（`/playlist?list=...`）やチャンネルURLは対象外とし、
-/// 従来どおり複数件の取得を許可する。
 fn is_video_with_playlist(url: &str) -> bool {
     if !url.contains("list=") {
         return false;
@@ -496,12 +103,153 @@ fn is_video_with_playlist(url: &str) -> bool {
 
 fn cancel_active(active: &ActiveDownload) {
     active.cancel.store(true, Ordering::SeqCst);
-    let pid = active.pid.load(Ordering::SeqCst);
-    if pid > 0 {
-        let _ = Command::new("/bin/kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
+    if active.finished.load(Ordering::SeqCst) {
+        return;
     }
+    let pid = active.pid.load(Ordering::SeqCst);
+    let finished = active.finished.clone();
+    thread::spawn(move || {
+        terminate_process_group(pid, finished);
+    });
+}
+
+#[cfg(unix)]
+fn configure_process_group(command: &mut Command) {
+    command.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn configure_process_group(_command: &mut Command) {}
+
+fn terminate_process_group(pid: u32, finished: Arc<AtomicBool>) {
+    if pid == 0 || finished.load(Ordering::SeqCst) {
+        return;
+    }
+    signal_process_group(pid, "-TERM");
+    signal_process_group(pid, "-KILL");
+}
+
+fn signal_process_group(pid: u32, signal: &str) {
+    let _ = Command::new("/bin/kill")
+        .arg(signal)
+        .arg(process_group_target(pid))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(unix)]
+fn process_group_target(pid: u32) -> String {
+    format!("-{pid}")
+}
+
+#[cfg(not(unix))]
+fn process_group_target(pid: u32) -> String {
+    pid.to_string()
+}
+
+fn wait_for_child_exit(
+    mut child: Child,
+    pid: &Arc<AtomicU32>,
+    finished: &Arc<AtomicBool>,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
+    let target = pid.load(Ordering::SeqCst);
+    let started = Instant::now();
+    let hard_deadline = started + timeout + Duration::from_secs(2);
+    let mut signalled = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if !signalled && started.elapsed() >= timeout {
+            signalled = true;
+            terminate_process_group(target, finished.clone());
+            let _ = child.kill();
+        }
+        if Instant::now() >= hard_deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn spawn_pipe_drain<R: Read + Send + 'static>(pipe: Option<R>) -> Option<mpsc::Receiver<()>> {
+    let mut pipe = pipe?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        let _ = sender.send(());
+    });
+    Some(receiver)
+}
+
+fn spawn_output_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+) -> Option<mpsc::Receiver<Vec<u8>>> {
+    let mut pipe = pipe?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut output = Vec::new();
+        let _ = pipe.read_to_end(&mut output);
+        let _ = sender.send(output);
+    });
+    Some(receiver)
+}
+
+fn reap_cancelled_child(mut child: Child, pid: &Arc<AtomicU32>, finished: &Arc<AtomicBool>) {
+    let target = child.id();
+    terminate_process_group(target, finished.clone());
+    let stdout = spawn_pipe_drain(child.stdout.take());
+    let stderr = spawn_pipe_drain(child.stderr.take());
+    let _ = wait_for_child_exit(child, pid, finished, Duration::ZERO);
+    if let Some(receiver) = stdout {
+        let _ = receive_output_with_timeout(receiver, target, finished);
+    }
+    if let Some(receiver) = stderr {
+        let _ = receive_output_with_timeout(receiver, target, finished);
+    }
+    pid.store(0, Ordering::SeqCst);
+}
+
+fn receive_output_with_timeout<T: Send + 'static>(
+    receiver: mpsc::Receiver<T>,
+    pid: u32,
+    finished: &Arc<AtomicBool>,
+) -> Option<T> {
+    match receiver.recv_timeout(Duration::from_secs(2)) {
+        Ok(value) => Some(value),
+        _ => {
+            terminate_process_group(pid, finished.clone());
+            receiver.recv_timeout(Duration::from_secs(2)).ok()
+        }
+    }
+}
+
+fn wait_for_child_output(
+    mut child: Child,
+    pid: &Arc<AtomicU32>,
+    finished: &Arc<AtomicBool>,
+    timeout: Duration,
+) -> Option<Output> {
+    let target = child.id();
+    let stdout = spawn_output_reader(child.stdout.take());
+    let status = wait_for_child_exit(child, pid, finished, timeout);
+    let output = status.and_then(|status| {
+        let stdout = match stdout {
+            Some(receiver) => receive_output_with_timeout(receiver, target, finished)?,
+            None => Vec::new(),
+        };
+        Some(Output {
+            status,
+            stdout,
+            stderr: Vec::new(),
+        })
+    });
+    pid.store(0, Ordering::SeqCst);
+    output
 }
 
 fn single_video_only(task: &DownloadTask) -> bool {
@@ -544,6 +292,7 @@ fn run_worker(
     cancel: Arc<AtomicBool>,
     pid: Arc<AtomicU32>,
     tx: smol::channel::Sender<DownloadEvent>,
+    finished: Arc<AtomicBool>,
 ) {
     if cancel.load(Ordering::SeqCst) {
         let _ = tx.send_blocking(DownloadEvent::Cancelled { id: task.id });
@@ -551,7 +300,7 @@ fn run_worker(
     }
 
     if !task.force
-        && let Some(existing) = already_downloaded_path(&task, &pid, &tx)
+        && let Some(existing) = already_downloaded_path(&task, &pid, &tx, &cancel, &finished)
     {
         if cancel.load(Ordering::SeqCst) {
             let _ = tx.send_blocking(DownloadEvent::Cancelled { id: task.id });
@@ -576,7 +325,7 @@ fn run_worker(
         }
 
         attempt += 1;
-        match run_once(&task, &cancel, &pid, &tx) {
+        match run_once(&task, &cancel, &pid, &tx, &finished) {
             RunOutcome::Success(path) => {
                 let _ = tx.send_blocking(DownloadEvent::Completed {
                     id: task.id,
@@ -602,10 +351,25 @@ fn run_worker(
                     });
                     return;
                 }
-                thread::sleep(retry_delay(&error));
+                if !wait_for_retry(retry_delay(&error), &cancel) {
+                    let _ = tx.send_blocking(DownloadEvent::Cancelled { id: task.id });
+                    return;
+                }
             }
         }
     }
+}
+
+fn wait_for_retry(delay: Duration, cancel: &AtomicBool) -> bool {
+    let deadline = Instant::now() + delay;
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(Duration::from_millis(50).min(remaining));
+    }
+    !cancel.load(Ordering::SeqCst)
 }
 
 fn run_once(
@@ -613,6 +377,7 @@ fn run_once(
     cancel: &AtomicBool,
     pid: &Arc<AtomicU32>,
     tx: &smol::channel::Sender<DownloadEvent>,
+    finished: &Arc<AtomicBool>,
 ) -> RunOutcome {
     if cancel.load(Ordering::SeqCst) {
         return RunOutcome::Cancelled;
@@ -673,10 +438,11 @@ fn run_once(
         .arg(format)
         .arg("-o")
         .arg(output)
-        .arg(task.url.as_ref())
+        .arg(task.url.as_str())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    configure_process_group(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -684,6 +450,10 @@ fn run_once(
         }
     };
     pid.store(child.id(), Ordering::SeqCst);
+    if cancel.load(Ordering::SeqCst) {
+        reap_cancelled_child(child, pid, finished);
+        return RunOutcome::Cancelled;
+    }
     let started = Instant::now();
     let last_activity = Arc::new(AtomicU64::new(0));
     let timed_out = Arc::new(AtomicBool::new(false));
@@ -691,10 +461,15 @@ fn run_once(
     let watchdog_target = child.id();
     let watchdog_activity = last_activity.clone();
     let watchdog_timed_out = timed_out.clone();
+    let watchdog_finished = finished.clone();
+    let watchdog_done = Arc::new(AtomicBool::new(false));
+    let reader_watchdog_done = watchdog_done.clone();
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_millis(500));
-            if watchdog_pid.load(Ordering::SeqCst) != watchdog_target {
+            if reader_watchdog_done.load(Ordering::SeqCst)
+                || watchdog_pid.load(Ordering::SeqCst) != watchdog_target
+            {
                 return;
             }
             let idle = started
@@ -703,9 +478,7 @@ fn run_once(
                 .saturating_sub(u128::from(watchdog_activity.load(Ordering::Relaxed)));
             if idle >= IDLE_TIMEOUT.as_millis() {
                 watchdog_timed_out.store(true, Ordering::SeqCst);
-                let _ = Command::new("/bin/kill")
-                    .args(["-TERM", &watchdog_target.to_string()])
-                    .status();
+                terminate_process_group(watchdog_target, watchdog_finished);
                 return;
             }
         }
@@ -717,8 +490,10 @@ fn run_once(
     let stderr_errors = errors.clone();
     let stderr_activity = last_activity.clone();
     let stderr_tx = tx.clone();
-    let stderr_thread = stderr.map(|stderr| {
+    let (stderr_done_tx, stderr_done_rx) = mpsc::channel();
+    let stderr_receiver = stderr.map(|stderr| {
         let task_id = task.id;
+        let done_tx = stderr_done_tx.clone();
         thread::spawn(move || {
             let mut warned = HashSet::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -726,23 +501,29 @@ fn run_once(
                 if line.contains("ERROR:")
                     && let Ok(mut errors) = stderr_errors.lock()
                 {
+                    stderr_activity.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     errors.push(line.trim().to_string());
                 }
                 let trimmed = line.trim();
                 if trimmed.contains("WARNING:") && warned.insert(trimmed.to_string()) {
+                    stderr_activity.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     let _ = stderr_tx.send_blocking(DownloadEvent::Warning {
                         id: task_id,
                         message: trimmed.to_string(),
                     });
                 }
             }
-        })
+            let _ = done_tx.send(());
+        });
+        stderr_done_rx
     });
 
-    let stdout_thread = stdout.map(|stdout| {
+    let (stdout_done_tx, stdout_done_rx) = mpsc::channel();
+    let stdout_receiver = stdout.map(|stdout| {
         let stdout_tx = tx.clone();
         let stdout_activity = last_activity.clone();
         let task_id = task.id;
+        let done_tx = stdout_done_tx.clone();
         thread::spawn(move || {
             let mut paths = Vec::new();
             let mut metadata_sent = false;
@@ -752,6 +533,7 @@ fn run_once(
                 stdout_activity.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                 let line = line.trim();
                 if let Some(mut metadata) = parse_metadata_line(line) {
+                    stdout_activity.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     if let Some(path) = output_path_value(metadata.filepath.take()) {
                         paths.push(path);
                     }
@@ -791,18 +573,66 @@ fn run_once(
                     eta: progress.eta.map(format_eta),
                 });
             }
-            paths
-        })
+            let _ = done_tx.send(paths);
+        });
+        stdout_done_rx
     });
 
-    let status = child.wait();
+    let status = loop {
+        if cancel.load(Ordering::SeqCst) || timed_out.load(Ordering::SeqCst) {
+            let target = pid.load(Ordering::SeqCst);
+            terminate_process_group(target, finished.clone());
+            match wait_for_child_exit(child, pid, finished, Duration::ZERO) {
+                Some(status) => break status,
+                None => {
+                    watchdog_done.store(true, Ordering::SeqCst);
+                    pid.store(0, Ordering::SeqCst);
+                    return if cancel.load(Ordering::SeqCst) {
+                        RunOutcome::Cancelled
+                    } else {
+                        RunOutcome::Failed(format!(
+                            "yt-dlpが{}秒間出力を返さなかったためタイムアウトしました。ネットワークまたは認証設定を確認してください。",
+                            IDLE_TIMEOUT.as_secs()
+                        ))
+                    };
+                }
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                watchdog_done.store(true, Ordering::SeqCst);
+                pid.store(0, Ordering::SeqCst);
+                return RunOutcome::Failed(format!("yt-dlp の終了待ちに失敗しました: {error}"));
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let stderr_finished = match stderr_receiver {
+        Some(receiver) => {
+            receive_output_with_timeout(receiver, pid.load(Ordering::SeqCst), finished).is_some()
+        }
+        None => true,
+    };
+    let paths = match stdout_receiver {
+        Some(receiver) => {
+            match receive_output_with_timeout(receiver, pid.load(Ordering::SeqCst), finished) {
+                Some(paths) => paths,
+                None => {
+                    watchdog_done.store(true, Ordering::SeqCst);
+                    pid.store(0, Ordering::SeqCst);
+                    return RunOutcome::Failed("yt-dlp の出力処理を完了できませんでした。".into());
+                }
+            }
+        }
+        None => Vec::new(),
+    };
+    watchdog_done.store(true, Ordering::SeqCst);
     pid.store(0, Ordering::SeqCst);
-    if let Some(handle) = stderr_thread {
-        let _ = handle.join();
+    if !stderr_finished {
+        return RunOutcome::Failed("yt-dlp の出力処理を完了できませんでした。".into());
     }
-    let paths = stdout_thread
-        .map(|handle| handle.join().unwrap_or_default())
-        .unwrap_or_default();
 
     if cancel.load(Ordering::SeqCst) {
         return RunOutcome::Cancelled;
@@ -821,14 +651,14 @@ fn run_once(
         .unwrap_or_default();
 
     match status {
-        Ok(status) if status.success() => {
+        status if status.success() => {
             let output_path = match paths.as_slice() {
                 [path] => Some(path.clone()),
                 _ => None,
             };
             RunOutcome::Success(output_path)
         }
-        Ok(status) => {
+        status => {
             if error_text.is_empty() {
                 RunOutcome::Failed(format!(
                     "yt-dlpが終了コード {} で終了しました",
@@ -838,7 +668,6 @@ fn run_once(
                 RunOutcome::Failed(error_text)
             }
         }
-        Err(error) => RunOutcome::Failed(format!("yt-dlpの終了待ちに失敗しました: {error}")),
     }
 }
 
@@ -848,8 +677,10 @@ fn run_once(
 /// 複数件へ展開されるURLは対象外とし、通常どおりダウンロードする。
 fn already_downloaded_path(
     task: &DownloadTask,
-    pid: &AtomicU32,
+    pid: &Arc<AtomicU32>,
     tx: &smol::channel::Sender<DownloadEvent>,
+    cancel: &AtomicBool,
+    finished: &Arc<AtomicBool>,
 ) -> Option<ExistingDownload> {
     let destination = expand_path(&task.destination);
     if !destination.is_dir() {
@@ -857,7 +688,7 @@ fn already_downloaded_path(
     }
 
     let yt_dlp = find_yt_dlp()?;
-    let entries = fetch_video_metadata(task, &yt_dlp, pid, tx)?;
+    let entries = fetch_video_metadata(task, &yt_dlp, pid, tx, cancel, finished)?;
     let [entry] = entries.as_slice() else {
         return None;
     };
@@ -877,8 +708,10 @@ fn already_downloaded_path(
 fn fetch_video_metadata(
     task: &DownloadTask,
     yt_dlp: &Path,
-    pid: &AtomicU32,
+    pid: &Arc<AtomicU32>,
     tx: &smol::channel::Sender<DownloadEvent>,
+    cancel: &AtomicBool,
+    finished: &Arc<AtomicBool>,
 ) -> Option<Vec<PrintedMetadata>> {
     let mut command = Command::new(yt_dlp);
     if let Some(deno) = deno_location() {
@@ -891,6 +724,7 @@ fn fetch_video_metadata(
         command.arg("--no-playlist");
     }
 
+    configure_process_group(&mut command);
     let child = command
         .arg("--ignore-config")
         .arg("--no-warnings")
@@ -906,7 +740,7 @@ fn fetch_video_metadata(
         .arg("")
         .arg("--print")
         .arg("video:%(.{id,title,thumbnail})j")
-        .arg(task.url.as_ref())
+        .arg(task.url.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -914,8 +748,32 @@ fn fetch_video_metadata(
         .ok()?;
 
     pid.store(child.id(), Ordering::SeqCst);
-    let output = child.wait_with_output().ok();
-    pid.store(0, Ordering::SeqCst);
+    if cancel.load(Ordering::SeqCst) {
+        terminate_process_group(child.id(), finished.clone());
+        let _ = wait_for_child_output(child, pid, finished, Duration::ZERO);
+        return None;
+    }
+    let watchdog_pid = pid.clone();
+    let watchdog_target = child.id();
+    let watchdog_finished = finished.clone();
+    let watchdog_done = Arc::new(AtomicBool::new(false));
+    let probe_watchdog_done = watchdog_done.clone();
+    thread::spawn(move || {
+        let deadline = Instant::now() + PROBE_TIMEOUT;
+        while Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+            if probe_watchdog_done.load(Ordering::SeqCst)
+                || watchdog_pid.load(Ordering::SeqCst) != watchdog_target
+                || watchdog_finished.load(Ordering::SeqCst)
+            {
+                return;
+            }
+        }
+        terminate_process_group(watchdog_target, watchdog_finished);
+    });
+    let output =
+        wait_for_child_output(child, pid, finished, PROBE_TIMEOUT + Duration::from_secs(5));
+    watchdog_done.store(true, Ordering::SeqCst);
 
     let output = output?;
     if !output.status.success() {
@@ -956,7 +814,7 @@ fn parse_metadata_line(line: &str) -> Option<PrintedMetadata> {
 }
 
 fn metadata_value(value: Option<&str>) -> Option<String> {
-    crate::model::nonempty_metadata(value).map(str::to_string)
+    crate::domain::download::nonempty_metadata(value).map(str::to_string)
 }
 
 fn output_path_value(value: Option<String>) -> Option<String> {
@@ -1293,37 +1151,39 @@ fn friendly_error(error: &str) -> String {
     }
 }
 
-struct TerminalFeedback {
-    success: bool,
-    notification: Option<String>,
+pub(crate) struct OsCompletionReporter {
+    settings: Arc<dyn SettingsStore>,
+    resources: Arc<dyn AppResources>,
 }
 
-fn terminal_feedback(event: &DownloadEvent) -> Option<TerminalFeedback> {
-    match event {
-        DownloadEvent::Completed { url, .. } => Some(TerminalFeedback {
-            success: true,
-            notification: Some(format!("ダウンロード完了: {url}")),
-        }),
-        DownloadEvent::Failed { url, .. } => Some(TerminalFeedback {
-            success: false,
-            notification: Some(format!("ダウンロード失敗: {url}")),
-        }),
-        DownloadEvent::Skipped { .. } => Some(TerminalFeedback {
-            success: true,
-            notification: None,
-        }),
-        DownloadEvent::Progress { .. }
-        | DownloadEvent::Metadata { .. }
-        | DownloadEvent::Warning { .. }
-        | DownloadEvent::Cancelled { .. } => None,
+impl OsCompletionReporter {
+    pub(crate) fn new(settings: Arc<dyn SettingsStore>, resources: Arc<dyn AppResources>) -> Self {
+        Self {
+            settings,
+            resources,
+        }
     }
 }
 
-fn report_terminal_feedback(feedback: Option<TerminalFeedback>) {
-    let Some(feedback) = feedback else {
-        return;
-    };
-    let settings = AppSettings::load();
+impl CompletionReporter for OsCompletionReporter {
+    fn report(&self, feedback: Option<TerminalFeedback>) {
+        let Some(feedback) = feedback else {
+            return;
+        };
+        let settings = self.settings.clone();
+        let resources = self.resources.clone();
+        thread::spawn(move || {
+            report_terminal_feedback(feedback, &*settings, &*resources);
+        });
+    }
+}
+
+fn report_terminal_feedback(
+    feedback: TerminalFeedback,
+    settings_store: &dyn SettingsStore,
+    resources: &dyn AppResources,
+) {
+    let settings = settings_store.load();
 
     if settings.notify_on_complete
         && let Some(message) = feedback.notification
@@ -1342,7 +1202,7 @@ fn report_terminal_feedback(feedback: Option<TerminalFeedback>) {
         } else {
             (settings.error_sound.as_deref(), settings.error_random)
         };
-        let options = scan_sounds(kind);
+        let options = resources.scan_sounds(kind);
         let sound = if random {
             if options.is_empty() {
                 None
@@ -1360,7 +1220,7 @@ fn report_terminal_feedback(feedback: Option<TerminalFeedback>) {
                 .or_else(|| options.first().map(|option| option.path.clone()))
         };
         if let Some(path) = sound {
-            let _ = play_sound(&path);
+            let _ = resources.play_sound(&path);
         }
     }
 }
@@ -1375,6 +1235,8 @@ fn escape_applescript(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::application::download::engine::terminal_feedback;
 
     fn task() -> DownloadTask {
         DownloadTask {
@@ -1469,6 +1331,96 @@ mod tests {
             "%(upload_date)s_%(title)s [%(duration>%Hh%Mm%Ss)s].%(ext)s"
         );
         assert_eq!(convert_template("${title}"), "%(title)s.%(ext)s");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formats_negative_process_group_target() {
+        assert_eq!(process_group_target(123), "-123");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminates_the_whole_process_group() {
+        use std::process::Stdio;
+        use std::sync::mpsc;
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 & wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_process_group(&mut command);
+        let mut child = command.spawn().expect("spawn process group");
+        let pid = child.id();
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(child.wait());
+        });
+
+        terminate_process_group(pid, Arc::new(AtomicBool::new(false)));
+        let status = receiver.recv_timeout(Duration::from_secs(3));
+        if status.is_err() {
+            signal_process_group(pid, "-KILL");
+        }
+        assert!(status.expect("process group terminated").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_output_wait_is_bounded_when_a_descendant_keeps_the_pipe_open() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 &"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        configure_process_group(&mut command);
+        let child = command.spawn().expect("spawn metadata probe");
+        let target = child.id();
+        let pid = Arc::new(AtomicU32::new(target));
+        let finished = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+
+        let output = wait_for_child_output(child, &pid, &finished, Duration::from_millis(100));
+
+        signal_process_group(target, "-KILL");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(output.is_some());
+        assert_eq!(pid.load(Ordering::SeqCst), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_child_reaping_is_bounded_when_a_descendant_keeps_pipes_open() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 30 &"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        configure_process_group(&mut command);
+        let child = command.spawn().expect("spawn cancelled download");
+        let target = child.id();
+        let pid = Arc::new(AtomicU32::new(target));
+        let finished = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+
+        reap_cancelled_child(child, &pid, &finished);
+
+        signal_process_group(target, "-KILL");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(pid.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn retry_wait_stops_when_cancelled() {
+        let cancel = AtomicBool::new(true);
+        assert!(!wait_for_retry(Duration::from_secs(1), &cancel));
+
+        let cancel = AtomicBool::new(false);
+        assert!(wait_for_retry(Duration::ZERO, &cancel));
     }
 
     #[test]

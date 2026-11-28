@@ -8,8 +8,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::model::{QueueItem, display_url};
-use crate::thumbnail::Thumbnail;
+use crate::application::download::queue::QueueItem;
+use crate::domain::download::display_url;
+use crate::presentation::download::thumbnail::Thumbnail;
 
 const HOVER_PREVIEW_SCALE: f32 = 0.5;
 const HOVER_PREVIEW_MAX_DIMENSION: f32 = 960.;
@@ -37,17 +38,22 @@ pub(crate) struct VideoPreview {
 }
 
 impl VideoPreview {
-    pub(crate) fn from_item(item: &QueueItem, size: PreviewSize) -> Option<Self> {
-        let title = item.title().cloned();
-        let thumbnail = item.thumbnail().cloned();
+    pub(crate) fn from_item(
+        item: &QueueItem,
+        thumbnail: Option<&Thumbnail>,
+        size: PreviewSize,
+    ) -> Option<Self> {
+        let title = item.title().map(|title| SharedString::from(title.as_ref()));
+        let thumbnail = thumbnail.cloned();
         if title.is_none() && thumbnail.is_none() {
             return None;
         }
+        let url = SharedString::from(item.url().as_ref());
         let show_url = size == PreviewSize::Row && title.is_some();
         Some(Self {
             item_id: item.id(),
-            title: title.unwrap_or_else(|| item.url().clone()),
-            url: item.url().clone(),
+            title: title.unwrap_or_else(|| url.clone()),
+            url,
             thumbnail,
             size,
             show_url,

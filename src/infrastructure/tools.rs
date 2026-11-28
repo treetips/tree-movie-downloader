@@ -14,9 +14,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::application::tools::{BootstrapEvent, DENO, FFMPEG, ManagedTools, ToolEntry, YT_DLP};
+
 #[cfg(target_os = "macos")]
-use crate::app_settings::config_dir;
-use crate::app_settings::tools_dir;
+use crate::infrastructure::settings::config_dir;
+use crate::infrastructure::settings::tools_dir;
 
 /// 配布物の一覧を置く GitHub Releases の URL。
 ///
@@ -29,15 +31,38 @@ const SCHEMA_VERSION: u32 = 1;
 /// ダウンロードの最大再試行回数（初回を除く）。
 const MAX_DOWNLOAD_RETRIES: u32 = 3;
 
-/// yt-dlp のツール名。`tools-info.json` の `name` と一致させる。
-pub const YT_DLP: &str = "yt-dlp";
-/// ffmpeg のツール名。`tools-info.json` の `name` と一致させる。
-pub const FFMPEG: &str = "ffmpeg";
-/// Deno のツール名。`tools-info.json` の `name` と一致させる。
-pub const DENO: &str = "deno";
-
 /// 起動時に必要なツール。配布情報にも同じものを必須として含める。
 const REQUIRED_TOOLS: [&str; 3] = [YT_DLP, FFMPEG, DENO];
+
+pub struct GitHubManagedTools;
+
+impl GitHubManagedTools {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl ManagedTools for GitHubManagedTools {
+    fn bootstrap(&self, events: smol::channel::Sender<BootstrapEvent>) {
+        bootstrap(ToolPaths::from_env(), events);
+    }
+
+    fn check_updates(&self) -> Result<Vec<ToolEntry>, String> {
+        check_for_tool_updates(ToolPaths::from_env())
+    }
+
+    fn install_updates(
+        &self,
+        entries: Vec<ToolEntry>,
+        events: smol::channel::Sender<BootstrapEvent>,
+    ) {
+        install_tool_updates(ToolPaths::from_env(), entries, events);
+    }
+
+    fn installed_version(&self, name: &str) -> Option<String> {
+        installed_version(name)
+    }
+}
 
 /// バイナリを保存するディレクトリを上書きする環境変数。開発・テスト用。
 const TOOLS_DIR_ENV: &str = "TMD_TOOLS_DIR";
@@ -80,18 +105,6 @@ pub struct ToolsInfo {
     #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
     pub tools: Vec<ToolEntry>,
-}
-
-/// 1 プラットフォーム分のツール配布物。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct ToolEntry {
-    pub name: String,
-    pub version: String,
-    pub platform: String,
-    pub url: String,
-    pub sha256: String,
-    #[serde(default)]
-    pub required: bool,
 }
 
 /// ローカルにインストール済みのツール記録。
@@ -155,6 +168,7 @@ impl ToolPaths {
     }
 
     /// 旧保存先が残っていて、起動時の移行処理が必要かどうか。
+    #[cfg(test)]
     pub(crate) fn has_legacy_tools(&self) -> bool {
         self.legacy_root.as_ref().is_some_and(|path| path.exists())
     }
@@ -286,31 +300,6 @@ fn legacy_tools_dir() -> Option<PathBuf> {
 #[cfg(not(target_os = "macos"))]
 fn legacy_tools_dir() -> Option<PathBuf> {
     None
-}
-
-/// 起動時の準備状況。UI はこのイベントだけを見て表示を切り替える。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootstrapEvent {
-    /// 配布物一覧を取得している。
-    Checking,
-    /// ツールをダウンロードしている。
-    Downloading {
-        tool: String,
-        received: u64,
-        total: Option<u64>,
-        step: usize,
-        steps: usize,
-    },
-    /// ダウンロードしたツールを展開・配置している。
-    Installing {
-        tool: String,
-        step: usize,
-        steps: usize,
-    },
-    /// すべてのツールが揃った。
-    Ready,
-    /// 準備に失敗した。UI は再試行できる。
-    Failed(String),
 }
 
 /// 不足しているツールを取得する。呼び出し側は専用スレッドで実行する。

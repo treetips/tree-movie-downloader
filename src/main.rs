@@ -1,30 +1,23 @@
 //! TreeMovieDownloader — yt-dlp を GUI で扱うデスクトップアプリ。
 
-mod activity_log;
-mod app;
-mod app_settings;
-mod downloader;
-mod file_actions;
-mod model;
-mod queue_table;
-mod quick_download;
-mod quick_url;
-mod settings_page;
-mod thumbnail;
-mod tool_bootstrap;
-mod tools;
-mod update_controller;
-mod updater;
-mod video_preview;
-mod wallpaper;
+mod application;
+#[cfg(test)]
+mod architecture;
+mod composition;
+mod domain;
+mod infrastructure;
+mod presentation;
 
 use std::borrow::Cow;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-use crate::app_settings::APP_NAME;
-use app::{AddUrls, AppView, CheckForUpdates, QuitApp, RetryFailed, StartOrPause};
+use crate::composition::build_services;
+use crate::domain::app::APP_NAME;
+use crate::presentation::app_view::{
+    AddUrls, AppView, CheckForUpdates, QuitApp, RetryFailed, StartOrPause,
+};
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/images/icon-tree-01.png");
 
@@ -106,51 +99,59 @@ fn set_dock_icon() {
 fn set_dock_icon() {}
 
 fn main() {
-    std::thread::spawn(updater::cleanup_app_backups);
-    gpui_kit::application().with_assets(AppAssets).run(|cx| {
-        gpui_kit::init(cx);
-        if cfg!(debug_assertions) {
-            set_dock_icon();
-        }
+    let services = build_services();
+    let updater = services.app_updater.clone();
+    std::thread::spawn(move || updater.cleanup_backups());
+    gpui_kit::application()
+        .with_assets(AppAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            if cfg!(debug_assertions) {
+                set_dock_icon();
+            }
 
-        cx.on_action(|_: &CheckForUpdates, cx| {
-            let Some(window) = cx.active_window() else {
-                return;
-            };
-            let _ = window.update(cx, |root, window, cx| {
-                let Ok(view) = root.downcast::<AppView>() else {
+            cx.on_action(|_: &CheckForUpdates, cx| {
+                let Some(window) = cx.active_window() else {
                     return;
                 };
-                view.update(cx, |view, cx| view.check_for_updates(window, cx));
+                let _ = window.update(cx, |root, window, cx| {
+                    let Ok(view) = root.downcast::<AppView>() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| view.check_for_updates(window, cx));
+                });
             });
+            let quit_services = services.clone();
+            cx.on_action(move |_: &QuitApp, cx| {
+                let _ = quit_services.settings.flush();
+                cx.quit();
+            });
+
+            cx.bind_keys([
+                KeyBinding::new("cmd-n", AddUrls, None),
+                KeyBinding::new("cmd-enter", StartOrPause, None),
+                KeyBinding::new("cmd-shift-r", RetryFailed, None),
+                KeyBinding::new("cmd-q", QuitApp, None),
+            ]);
+
+            cx.set_menus([Menu::new(APP_NAME).items([
+                MenuItem::action("アップデートを確認", CheckForUpdates),
+                MenuItem::separator(),
+                MenuItem::action("終了", QuitApp),
+            ])]);
+
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(120.), px(90.)),
+                    size(px(1280.), px(820.)),
+                ))),
+                window_min_size: Some(size(px(1120.), px(700.))),
+                ..TitleBar::window_options()
+            };
+
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| AppView::new(window, services, cx))
+            })
+            .expect("failed to open window");
         });
-        cx.on_action(|_: &QuitApp, cx| cx.quit());
-
-        cx.bind_keys([
-            KeyBinding::new("cmd-n", AddUrls, None),
-            KeyBinding::new("cmd-enter", StartOrPause, None),
-            KeyBinding::new("cmd-shift-r", RetryFailed, None),
-            KeyBinding::new("cmd-q", QuitApp, None),
-        ]);
-
-        cx.set_menus([Menu::new(APP_NAME).items([
-            MenuItem::action("アップデートを確認", CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::action("終了", QuitApp),
-        ])]);
-
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                point(px(120.), px(90.)),
-                size(px(1280.), px(820.)),
-            ))),
-            window_min_size: Some(size(px(1120.), px(700.))),
-            ..TitleBar::window_options()
-        };
-
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| AppView::new(window, cx))
-        })
-        .expect("failed to open window");
-    });
 }

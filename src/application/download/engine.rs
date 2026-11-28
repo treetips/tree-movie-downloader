@@ -1,0 +1,176 @@
+//! ダウンロード実行の契約。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+
+use crate::domain::download::{AudioQuality, Container, Quality};
+
+#[derive(Clone)]
+pub(crate) struct ActiveDownload {
+    pub(crate) id: u64,
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) pid: Arc<AtomicU32>,
+    pub(crate) finished: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+pub(crate) struct DownloadTask {
+    pub(crate) id: u64,
+    pub(crate) url: String,
+    pub(crate) quality: Quality,
+    pub(crate) audio: AudioQuality,
+    pub(crate) container: Container,
+    pub(crate) destination: String,
+    pub(crate) filename_template: String,
+    pub(crate) cookies_from_browser: Option<String>,
+    pub(crate) retries: usize,
+    pub(crate) single_item: bool,
+    pub(crate) force: bool,
+}
+
+pub(crate) enum DownloadEvent {
+    Progress {
+        id: u64,
+        percent: f32,
+        downloaded: String,
+        total: String,
+        eta: Option<String>,
+    },
+    Completed {
+        id: u64,
+        url: String,
+        path: Option<String>,
+    },
+    Failed {
+        id: u64,
+        url: String,
+        error: String,
+    },
+    Skipped {
+        id: u64,
+        path: String,
+        title: Option<String>,
+        thumbnail_url: Option<String>,
+    },
+    Metadata {
+        id: u64,
+        title: Option<String>,
+        thumbnail_url: Option<String>,
+    },
+    Warning {
+        id: u64,
+        message: String,
+    },
+    Cancelled {
+        id: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalFeedback {
+    pub(crate) success: bool,
+    pub(crate) notification: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TerminalKind {
+    Completed,
+    Failed,
+    Skipped,
+    Cancelled,
+}
+
+pub(crate) fn terminal_kind(event: &DownloadEvent) -> Option<TerminalKind> {
+    match event {
+        DownloadEvent::Completed { .. } => Some(TerminalKind::Completed),
+        DownloadEvent::Failed { .. } => Some(TerminalKind::Failed),
+        DownloadEvent::Skipped { .. } => Some(TerminalKind::Skipped),
+        DownloadEvent::Cancelled { .. } => Some(TerminalKind::Cancelled),
+        DownloadEvent::Progress { .. }
+        | DownloadEvent::Metadata { .. }
+        | DownloadEvent::Warning { .. } => None,
+    }
+}
+
+pub(crate) fn is_terminal_event(event: &DownloadEvent) -> bool {
+    terminal_kind(event).is_some()
+}
+
+pub(crate) fn terminal_feedback(event: &DownloadEvent) -> Option<TerminalFeedback> {
+    match event {
+        DownloadEvent::Completed { url, .. } => Some(TerminalFeedback {
+            success: true,
+            notification: Some(format!("ダウンロード完了: {url}")),
+        }),
+        DownloadEvent::Failed { url, .. } => Some(TerminalFeedback {
+            success: false,
+            notification: Some(format!("ダウンロード失敗: {url}")),
+        }),
+        DownloadEvent::Skipped { .. } => Some(TerminalFeedback {
+            success: true,
+            notification: None,
+        }),
+        DownloadEvent::Progress { .. }
+        | DownloadEvent::Metadata { .. }
+        | DownloadEvent::Warning { .. }
+        | DownloadEvent::Cancelled { .. } => None,
+    }
+}
+
+/// 完了フィードバックを OS 通知と効果音へ渡す port。
+pub(crate) trait CompletionReporter: Send + Sync {
+    fn report(&self, feedback: Option<TerminalFeedback>);
+}
+
+pub(crate) trait ThumbnailLoader: Send + Sync {
+    fn load(&self, url: &str) -> Result<crate::domain::download::ThumbnailData, String>;
+}
+
+/// yt-dlp など、ダウンロードを実行する外部処理の port。
+pub(crate) trait DownloadEngine: Send + Sync {
+    fn cookies_from_browser(&self) -> Option<String>;
+
+    fn cancel(&self, active: &ActiveDownload);
+
+    fn run(
+        &self,
+        task: DownloadTask,
+        cancel: Arc<AtomicBool>,
+        pid: Arc<AtomicU32>,
+        events: smol::channel::Sender<DownloadEvent>,
+        finished: Arc<AtomicBool>,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_events_are_recognized() {
+        assert!(is_terminal_event(&DownloadEvent::Completed {
+            id: 1,
+            url: "https://example.com".into(),
+            path: None,
+        }));
+        assert!(is_terminal_event(&DownloadEvent::Failed {
+            id: 1,
+            url: "https://example.com".into(),
+            error: "failed".into(),
+        }));
+        assert!(is_terminal_event(&DownloadEvent::Skipped {
+            id: 1,
+            path: "/tmp/video.mp4".into(),
+            title: None,
+            thumbnail_url: None,
+        }));
+        assert!(is_terminal_event(&DownloadEvent::Cancelled { id: 1 }));
+        assert!(!is_terminal_event(&DownloadEvent::Progress {
+            id: 1,
+            percent: 50.0,
+            downloaded: "1 MB".into(),
+            total: "2 MB".into(),
+            eta: None,
+        }));
+    }
+}

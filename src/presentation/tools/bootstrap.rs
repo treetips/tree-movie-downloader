@@ -1,11 +1,13 @@
 //! 起動時の外部ツール準備状態。
 //!
-//! ダウンロード処理そのものは [`crate::tools`] が担い、ここでは進捗を GPUI の
+//! 外部ツールの準備は Application の port が担い、ここでは進捗を GPUI の
 //! 状態へ変換して画面へ通知する。準備が終わるまでメイン画面は表示しない。
+
+use std::sync::Arc;
 
 use gpui_kit::Context;
 
-use crate::tools::{self, BootstrapEvent, ToolPaths};
+use crate::application::tools::{BootstrapEvent, ManagedTools};
 
 /// 起動時のツール準備フェーズ。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,15 +63,15 @@ impl From<BootstrapEvent> for BootstrapPhase {
 /// 起動時のツール準備を管理する。
 pub struct ToolBootstrap {
     phase: BootstrapPhase,
-    paths: ToolPaths,
+    tools: Arc<dyn ManagedTools>,
     started: bool,
 }
 
 impl ToolBootstrap {
-    pub fn new() -> Self {
+    pub fn new(tools: Arc<dyn ManagedTools>) -> Self {
         Self {
             phase: BootstrapPhase::Checking,
-            paths: ToolPaths::from_env(),
+            tools,
             started: false,
         }
     }
@@ -81,22 +83,17 @@ impl ToolBootstrap {
         }
         self.started = true;
 
-        if self.paths.is_complete() && !self.paths.has_legacy_tools() {
-            self.phase = BootstrapPhase::Ready;
-            cx.notify();
-            return;
-        }
-
         self.phase = BootstrapPhase::Checking;
         cx.notify();
 
         let (sender, receiver) = smol::channel::unbounded();
-        let paths = self.paths.clone();
-        std::thread::spawn(move || tools::bootstrap(paths, sender));
+        let tools = self.tools.clone();
+        std::thread::spawn(move || tools.bootstrap(sender));
 
         cx.spawn(async move |this, cx| {
+            let mut terminal_received = false;
             while let Ok(event) = receiver.recv().await {
-                let finished = matches!(event, BootstrapEvent::Ready | BootstrapEvent::Failed(_));
+                let finished = Self::is_terminal_bootstrap_event(&event);
                 let phase = BootstrapPhase::from(event);
                 if this
                     .update(cx, |state, cx| {
@@ -108,11 +105,23 @@ impl ToolBootstrap {
                     break;
                 }
                 if finished {
+                    terminal_received = true;
                     break;
                 }
             }
+            if !terminal_received {
+                let _ = this.update(cx, |state, cx| {
+                    state.phase =
+                        BootstrapPhase::Failed("ツール準備処理が途中で終了しました。".into());
+                    cx.notify();
+                });
+            }
         })
         .detach();
+    }
+
+    fn is_terminal_bootstrap_event(event: &BootstrapEvent) -> bool {
+        matches!(event, BootstrapEvent::Ready | BootstrapEvent::Failed(_))
     }
 
     /// 失敗後に最初からやり直す。
@@ -163,5 +172,18 @@ mod tests {
     fn reports_ready_only_after_the_ready_event() {
         let phase = BootstrapPhase::from(BootstrapEvent::Ready);
         assert!(matches!(phase, BootstrapPhase::Ready));
+    }
+
+    #[test]
+    fn recognizes_terminal_bootstrap_events() {
+        assert!(ToolBootstrap::is_terminal_bootstrap_event(
+            &BootstrapEvent::Ready
+        ));
+        assert!(ToolBootstrap::is_terminal_bootstrap_event(
+            &BootstrapEvent::Failed("failed".to_string())
+        ));
+        assert!(!ToolBootstrap::is_terminal_bootstrap_event(
+            &BootstrapEvent::Checking
+        ));
     }
 }
