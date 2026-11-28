@@ -1930,7 +1930,7 @@ impl AppView {
                     .child(
                         div().flex_1().min_w_0().child(
                             gpui_kit::component::progress::Progress::new("queue-overall")
-                                .value(overall)
+                                .value(if finished { 100.0 } else { overall })
                                 .color(if finished {
                                     if failed > 0 {
                                         cx.theme().danger
