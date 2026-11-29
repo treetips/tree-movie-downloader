@@ -19,7 +19,9 @@ use crate::application::download::engine::{
 };
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
-use crate::domain::download::{AudioQuality, Container, Quality, compact_url, yt_dlp_url};
+use crate::domain::download::{
+    AudioCodec, AudioQuality, Container, Quality, VideoCodec, compact_url, yt_dlp_url,
+};
 use crate::infrastructure::file_actions::expand_path;
 use crate::infrastructure::tools::{ToolPaths, is_executable_file};
 
@@ -432,7 +434,17 @@ fn run_once(
         .arg("after_move:TMD_METADATA:%(.{title,thumbnail,filepath})j")
         .arg("--no-quiet");
 
-    apply_container_args(&mut command, task.quality, task.audio, task.container);
+    apply_container_args(
+        &mut command,
+        task.quality,
+        task.audio,
+        task.container,
+        task.video_codec,
+        &task.video_codec_priority,
+        task.audio_container,
+        task.audio_codec,
+        &task.audio_codec_priority,
+    );
 
     command
         .arg("-f")
@@ -978,19 +990,51 @@ fn format_spec(task: &DownloadTask) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn format_sort(
+    video_codec: VideoCodec,
+    video_codec_priority: &[VideoCodec; 7],
+    audio_codec: AudioCodec,
+    audio_codec_priority: &[AudioCodec; 7],
+) -> String {
+    let mut parts = Vec::new();
+    parts.push(format!("vcodec:{}", video_codec.label()));
+    for codec in video_codec_priority {
+        if *codec != video_codec {
+            parts.push(format!("vcodec:{}", codec.label()));
+        }
+    }
+    parts.push(format!("acodec:{}", audio_codec.label()));
+    for codec in audio_codec_priority {
+        if *codec != audio_codec {
+            parts.push(format!("acodec:{}", codec.label()));
+        }
+    }
+    parts.join(",")
+}
+
 /// 画質に応じて、出力コンテナの指定方法を切り替える。
 ///
 /// `映像なし` は音声ファイルとして取り出すため、yt-dlpの音声変換を使う。
 /// 音声用コンテナが非可逆形式のときは、選択した音質を変換後のビットレートへ引き継ぐ。
+#[allow(clippy::too_many_arguments)]
 fn apply_container_args(
     command: &mut Command,
     quality: Quality,
     audio: AudioQuality,
     container: Container,
+    video_codec: VideoCodec,
+    video_codec_priority: &[VideoCodec; 7],
+    audio_container: Container,
+    audio_codec: AudioCodec,
+    audio_codec_priority: &[AudioCodec; 7],
 ) {
     let container_label = container.label().to_lowercase();
     if quality == Quality::AudioOnly {
-        command.arg("-x").arg("--audio-format").arg(container_label);
+        command
+            .arg("-x")
+            .arg("--audio-format")
+            .arg(audio_container.label().to_lowercase());
 
         let audio_quality = match audio {
             AudioQuality::Best => Some("0"),
@@ -998,7 +1042,10 @@ fn apply_container_args(
             AudioQuality::Kbps128 => Some("128K"),
             AudioQuality::Mute => None,
         };
-        let is_lossy = matches!(container, Container::M4a | Container::Mp3 | Container::Opus);
+        let is_lossy = matches!(
+            audio_container,
+            Container::M4a | Container::Mp3 | Container::Opus
+        );
         if let Some(audio_quality) = audio_quality.filter(|_| is_lossy) {
             command.arg("--audio-quality").arg(audio_quality);
         }
@@ -1007,7 +1054,14 @@ fn apply_container_args(
             .arg("--merge-output-format")
             .arg(&container_label)
             .arg("--remux-video")
-            .arg(&container_label);
+            .arg(&container_label)
+            .arg("--format-sort")
+            .arg(format_sort(
+                video_codec,
+                video_codec_priority,
+                audio_codec,
+                audio_codec_priority,
+            ));
     }
 }
 
@@ -1237,6 +1291,9 @@ fn escape_applescript(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::download::{
+        DEFAULT_AUDIO_CODEC_PRIORITY, DEFAULT_VIDEO_CODEC, DEFAULT_VIDEO_CODEC_PRIORITY,
+    };
 
     use crate::application::download::engine::terminal_feedback;
 
@@ -1247,6 +1304,11 @@ mod tests {
             quality: Quality::P1080,
             audio: AudioQuality::Best,
             container: Container::Mkv,
+            video_codec: DEFAULT_VIDEO_CODEC,
+            video_codec_priority: DEFAULT_VIDEO_CODEC_PRIORITY,
+            audio_container: Container::M4a,
+            audio_codec: AudioCodec::Aac,
+            audio_codec_priority: DEFAULT_AUDIO_CODEC_PRIORITY,
             destination: "/tmp".into(),
             filename_template: "${uploadDate}_${title}.${ext}".into(),
             cookies_from_browser: None,
@@ -1473,6 +1535,11 @@ mod tests {
             Quality::AudioOnly,
             AudioQuality::Best,
             Container::M4a,
+            DEFAULT_VIDEO_CODEC,
+            &DEFAULT_VIDEO_CODEC_PRIORITY,
+            Container::M4a,
+            AudioCodec::Aac,
+            &DEFAULT_AUDIO_CODEC_PRIORITY,
         );
         assert_eq!(
             args(&command),
@@ -1485,6 +1552,11 @@ mod tests {
             Quality::AudioOnly,
             AudioQuality::Kbps128,
             Container::Flac,
+            DEFAULT_VIDEO_CODEC,
+            &DEFAULT_VIDEO_CODEC_PRIORITY,
+            Container::Flac,
+            AudioCodec::Flac,
+            &DEFAULT_AUDIO_CODEC_PRIORITY,
         );
         assert_eq!(args(&command), vec!["-x", "--audio-format", "flac"]);
 
@@ -1494,10 +1566,22 @@ mod tests {
             Quality::P1080,
             AudioQuality::Best,
             Container::Webm,
+            DEFAULT_VIDEO_CODEC,
+            &DEFAULT_VIDEO_CODEC_PRIORITY,
+            Container::M4a,
+            AudioCodec::Aac,
+            &DEFAULT_AUDIO_CODEC_PRIORITY,
         );
         assert_eq!(
             args(&command),
-            vec!["--merge-output-format", "webm", "--remux-video", "webm"]
+            vec![
+                "--merge-output-format",
+                "webm",
+                "--remux-video",
+                "webm",
+                "--format-sort",
+                "vcodec:h264,vcodec:h265,vcodec:vp8,vcodec:vp9,vcodec:av1,vcodec:theora,vcodec:mpeg4,acodec:aac,acodec:mp3,acodec:opus,acodec:vorbis,acodec:flac,acodec:alac,acodec:ac3"
+            ]
         );
     }
 

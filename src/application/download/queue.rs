@@ -7,8 +7,14 @@ use std::sync::Arc;
 use chrono::Local;
 
 use crate::domain::download::{
-    AudioQuality, Container, DownloadSettings, ItemStatus, Quality, Site, UNKNOWN_PROGRESS,
-    compact_url, is_http_url, nonempty_metadata,
+    AudioCodec, AudioQuality, Container, DownloadSettings, ItemStatus, Quality, Site,
+    UNKNOWN_PROGRESS, VideoCodec, compact_url, is_http_url, nonempty_metadata,
+};
+
+#[cfg(test)]
+use crate::domain::download::{
+    DEFAULT_AUDIO_CODEC, DEFAULT_AUDIO_CODEC_PRIORITY, DEFAULT_AUDIO_CONTAINER,
+    DEFAULT_VIDEO_CODEC, DEFAULT_VIDEO_CODEC_PRIORITY,
 };
 
 const LOG_LIMIT: usize = 200;
@@ -29,6 +35,11 @@ pub struct QueueItem {
     quality: Quality,
     audio: AudioQuality,
     container: Container,
+    video_codec: VideoCodec,
+    video_codec_priority: [VideoCodec; 7],
+    audio_container: Container,
+    audio_codec: AudioCodec,
+    audio_codec_priority: [AudioCodec; 7],
     attempts: usize,
     error: Option<Arc<str>>,
     output_path: Option<Arc<str>>,
@@ -38,12 +49,18 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         id: u64,
         url: impl Into<Arc<str>>,
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: impl Into<Arc<str>>,
     ) -> Self {
         let url = url.into();
@@ -61,6 +78,11 @@ impl QueueItem {
             quality,
             audio,
             container: container.for_quality(quality),
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
             attempts: 0,
             error: None,
             output_path: None,
@@ -143,6 +165,26 @@ impl QueueItem {
 
     pub fn container(&self) -> Container {
         self.container
+    }
+
+    pub fn video_codec(&self) -> VideoCodec {
+        self.video_codec
+    }
+
+    pub fn video_codec_priority(&self) -> &[VideoCodec; 7] {
+        &self.video_codec_priority
+    }
+
+    pub fn audio_container(&self) -> Container {
+        self.audio_container
+    }
+
+    pub fn audio_codec(&self) -> AudioCodec {
+        self.audio_codec
+    }
+
+    pub fn audio_codec_priority(&self) -> &[AudioCodec; 7] {
+        &self.audio_codec_priority
     }
 
     pub fn attempts(&self) -> usize {
@@ -276,6 +318,11 @@ impl Queue {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mkv,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.2 GB", "1.2 GB"),
@@ -285,6 +332,11 @@ impl Queue {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mp4,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.1 GB", "1.1 GB"),
@@ -294,6 +346,11 @@ impl Queue {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
@@ -303,6 +360,11 @@ impl Queue {
                 Quality::P1080,
                 AudioQuality::Best,
                 Container::Mp4,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "820 MB", "820 MB"),
@@ -312,6 +374,11 @@ impl Queue {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
@@ -321,6 +388,11 @@ impl Queue {
                 Quality::P720,
                 AudioQuality::Kbps128,
                 Container::Mkv,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "340 MB", "340 MB"),
@@ -330,6 +402,11 @@ impl Queue {
                 Quality::P720,
                 AudioQuality::Best,
                 Container::Mkv,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Completed, 100.0, "1.9 GB", "1.9 GB"),
@@ -339,6 +416,11 @@ impl Queue {
                 Quality::P1080,
                 AudioQuality::Kbps192,
                 Container::Mp4,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Failed, 38.0, "512 MB", "1.3 GB")
@@ -349,6 +431,11 @@ impl Queue {
                 Quality::AudioOnly,
                 AudioQuality::Best,
                 Container::Webm,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 default_destination.clone(),
             )
             .with_status(ItemStatus::Skipped, 0.0, UNKNOWN_PROGRESS, UNKNOWN_PROGRESS),
@@ -478,6 +565,46 @@ impl Queue {
         self.settings.set_container(container);
     }
 
+    pub fn set_video_codec(&mut self, video_codec: VideoCodec) {
+        self.settings.set_video_codec(video_codec);
+    }
+
+    pub fn set_video_codec_priority(&mut self, priority: [VideoCodec; 7]) {
+        self.settings.set_video_codec_priority(priority);
+    }
+
+    pub fn set_video_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
+        self.settings
+            .set_video_codec_preset(index, priority, custom);
+    }
+
+    pub fn set_audio_container(&mut self, audio_container: Container) {
+        self.settings.set_audio_container(audio_container);
+    }
+
+    pub fn set_audio_codec(&mut self, audio_codec: AudioCodec) {
+        self.settings.set_audio_codec(audio_codec);
+    }
+
+    pub fn set_audio_codec_priority(&mut self, priority: [AudioCodec; 7]) {
+        self.settings.set_audio_codec_priority(priority);
+    }
+
+    pub fn set_audio_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        self.settings
+            .set_audio_codec_preset(index, priority, custom);
+    }
+
     pub fn set_retries(&mut self, retries: usize) {
         self.settings.set_retries(retries);
     }
@@ -494,7 +621,19 @@ impl Queue {
         }
     }
 
+    /// URLごとのコンテナを変更する。開始済みの項目は変更しない。
+    pub fn set_item_container(&mut self, id: u64, container: Container) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && item.status == ItemStatus::Queued)
+        {
+            item.container = container.for_quality(item.quality);
+        }
+    }
+
     /// URLごとの音質を変更する。開始済みの項目は変更しない。
+    #[allow(dead_code)]
     pub fn set_item_audio(&mut self, id: u64, audio: AudioQuality) {
         if let Some(item) = self
             .items
@@ -505,14 +644,36 @@ impl Queue {
         }
     }
 
-    /// URLごとのコンテナを変更する。開始済みの項目は変更しない。
-    pub fn set_item_container(&mut self, id: u64, container: Container) {
+    /// URLごとの映像コーデックを変更する。開始済みの項目は変更しない。
+    pub fn set_item_video_codec(&mut self, id: u64, video_codec: VideoCodec) {
         if let Some(item) = self
             .items
             .iter_mut()
             .find(|item| item.id == id && item.status == ItemStatus::Queued)
         {
-            item.container = container.for_quality(item.quality);
+            item.video_codec = video_codec;
+        }
+    }
+
+    /// URLごとの音声コンテナを変更する。開始済みの項目は変更しない。
+    pub fn set_item_audio_container(&mut self, id: u64, audio_container: Container) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && item.status == ItemStatus::Queued)
+        {
+            item.audio_container = audio_container;
+        }
+    }
+
+    /// URLごとの音声コーデックを変更する。開始済みの項目は変更しない。
+    pub fn set_item_audio_codec(&mut self, id: u64, audio_codec: AudioCodec) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && item.status == ItemStatus::Queued)
+        {
+            item.audio_codec = audio_codec;
         }
     }
 
@@ -538,6 +699,7 @@ impl Queue {
         }
     }
 
+    #[allow(dead_code)]
     pub fn set_all_audio_for_site(&mut self, site: Site, audio: AudioQuality) {
         for item in self
             .items
@@ -555,6 +717,36 @@ impl Queue {
             .filter(|item| item.site == site && item.status == ItemStatus::Queued)
         {
             item.container = container.for_quality(item.quality);
+        }
+    }
+
+    pub fn set_all_video_codec_for_site(&mut self, site: Site, video_codec: VideoCodec) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| item.site == site && item.status == ItemStatus::Queued)
+        {
+            item.video_codec = video_codec;
+        }
+    }
+
+    pub fn set_all_audio_container_for_site(&mut self, site: Site, audio_container: Container) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| item.site == site && item.status == ItemStatus::Queued)
+        {
+            item.audio_container = audio_container;
+        }
+    }
+
+    pub fn set_all_audio_codec_for_site(&mut self, site: Site, audio_codec: AudioCodec) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| item.site == site && item.status == ItemStatus::Queued)
+        {
+            item.audio_codec = audio_codec;
         }
     }
 
@@ -734,12 +926,18 @@ impl Queue {
     /// 画質と音質を指定してURLを追加する。コンテナは共通設定の値を使う。
     ///
     /// `http://` または `https://` で始まる行だけを追加する。
+    #[allow(clippy::too_many_arguments)]
     pub fn add_urls_with(
         &mut self,
         text: &str,
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: &str,
     ) -> usize {
         let urls: Vec<&str> = text
@@ -760,7 +958,19 @@ impl Queue {
             if !registered_urls.insert(url.to_string()) {
                 continue;
             }
-            let (_, site) = self.push_url(url, quality, audio, container, destination, false);
+            let (_, site) = self.push_url(
+                url,
+                quality,
+                audio,
+                container,
+                video_codec,
+                video_codec_priority,
+                audio_container,
+                audio_codec,
+                audio_codec_priority,
+                destination,
+                false,
+            );
             added_sites.push(site);
             added += 1;
         }
@@ -784,6 +994,7 @@ impl Queue {
     }
 
     /// 動画URLを1件だけ追加し、その項目の識別子を返す。
+    #[allow(dead_code)]
     pub fn add_single_url(
         &mut self,
         url: &str,
@@ -792,12 +1003,57 @@ impl Queue {
         container: Container,
         destination: &str,
     ) -> Option<u64> {
+        let video_codec = self.settings.video_codec();
+        let video_codec_priority = *self.settings.video_codec_priority();
+        let audio_container = self.settings.audio_container();
+        let audio_codec = self.settings.audio_codec();
+        let audio_codec_priority = *self.settings.audio_codec_priority();
+        self.add_single_url_with(
+            url,
+            quality,
+            audio,
+            container,
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
+            destination,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_single_url_with(
+        &mut self,
+        url: &str,
+        quality: Quality,
+        audio: AudioQuality,
+        container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
+        destination: &str,
+    ) -> Option<u64> {
         let url = url.trim();
         if !is_http_url(url) || self.has_url(url) {
             return None;
         }
         let container = container.for_quality(quality);
-        let (id, site) = self.push_url(url, quality, audio, container, destination, true);
+        let (id, site) = self.push_url(
+            url,
+            quality,
+            audio,
+            container,
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
+            destination,
+            true,
+        );
         self.push_log_for_site(
             site,
             LogLevel::Info,
@@ -811,6 +1067,7 @@ impl Queue {
         Some(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn replace_completed_single_url(
         &mut self,
         id: u64,
@@ -818,6 +1075,11 @@ impl Queue {
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: &str,
     ) -> Option<u64> {
         let url = url.trim();
@@ -832,7 +1094,19 @@ impl Queue {
         self.items.remove(index);
 
         let container = container.for_quality(quality);
-        let (new_id, site) = self.push_url(url, quality, audio, container, destination, true);
+        let (new_id, site) = self.push_url(
+            url,
+            quality,
+            audio,
+            container,
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
+            destination,
+            true,
+        );
         self.push_log_for_site(
             site,
             LogLevel::Info,
@@ -846,12 +1120,18 @@ impl Queue {
         Some(new_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_url(
         &mut self,
         url: &str,
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: &str,
         single_item: bool,
     ) -> (u64, Site) {
@@ -862,7 +1142,19 @@ impl Queue {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let mut item = QueueItem::new(id, url, quality, audio, container, destination);
+        let mut item = QueueItem::new(
+            id,
+            url,
+            quality,
+            audio,
+            container,
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
+            destination,
+        );
         if single_item {
             item = item.single();
         }
@@ -1176,6 +1468,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().last().unwrap().id();
@@ -1214,6 +1511,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().last().unwrap().id();
@@ -1239,6 +1541,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().last().unwrap().id();
@@ -1256,6 +1563,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().last().unwrap().id();
@@ -1280,6 +1592,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().last().unwrap().id();
@@ -1357,6 +1674,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1378,6 +1700,13 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         assert_eq!(added, 2);
@@ -1389,6 +1718,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         assert_eq!(added, 1);
@@ -1411,11 +1745,16 @@ mod tests {
     fn single_url_additions_reject_duplicates_until_the_item_is_removed() {
         let mut model = Queue::new(default_downloads_dir());
         let id = model
-            .add_single_url(
+            .add_single_url_with(
                 "https://example.com/video",
                 DEFAULT_QUALITY,
                 DEFAULT_AUDIO,
                 DEFAULT_CONTAINER,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 &default_downloads_dir(),
             )
             .expect("add one URL");
@@ -1423,11 +1762,16 @@ mod tests {
 
         assert!(
             model
-                .add_single_url(
+                .add_single_url_with(
                     " https://example.com/video ",
                     DEFAULT_QUALITY,
                     DEFAULT_AUDIO,
                     DEFAULT_CONTAINER,
+                    DEFAULT_VIDEO_CODEC,
+                    DEFAULT_VIDEO_CODEC_PRIORITY,
+                    DEFAULT_AUDIO_CONTAINER,
+                    DEFAULT_AUDIO_CODEC,
+                    DEFAULT_AUDIO_CODEC_PRIORITY,
                     &default_downloads_dir(),
                 )
                 .is_none()
@@ -1437,11 +1781,16 @@ mod tests {
         model.remove(id);
         assert!(
             model
-                .add_single_url(
+                .add_single_url_with(
                     "https://example.com/video",
                     DEFAULT_QUALITY,
                     DEFAULT_AUDIO,
                     DEFAULT_CONTAINER,
+                    DEFAULT_VIDEO_CODEC,
+                    DEFAULT_VIDEO_CODEC_PRIORITY,
+                    DEFAULT_AUDIO_CONTAINER,
+                    DEFAULT_AUDIO_CODEC,
+                    DEFAULT_AUDIO_CODEC_PRIORITY,
                     &default_downloads_dir(),
                 )
                 .is_some()
@@ -1470,6 +1819,11 @@ mod tests {
                 DEFAULT_QUALITY,
                 DEFAULT_AUDIO,
                 DEFAULT_CONTAINER,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 "/tmp",
             )
             .expect("replace completed URL");
@@ -1488,11 +1842,16 @@ mod tests {
         let mut model = Queue::new(default_downloads_dir());
 
         let id = model
-            .add_single_url(
+            .add_single_url_with(
                 " https://example.com/video ",
                 DEFAULT_QUALITY,
                 DEFAULT_AUDIO,
                 DEFAULT_CONTAINER,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 &default_downloads_dir(),
             )
             .expect("add one URL");
@@ -1517,11 +1876,16 @@ mod tests {
         ] {
             assert!(
                 model
-                    .add_single_url(
+                    .add_single_url_with(
                         url,
                         DEFAULT_QUALITY,
                         DEFAULT_AUDIO,
                         DEFAULT_CONTAINER,
+                        DEFAULT_VIDEO_CODEC,
+                        DEFAULT_VIDEO_CODEC_PRIORITY,
+                        DEFAULT_AUDIO_CONTAINER,
+                        DEFAULT_AUDIO_CODEC,
+                        DEFAULT_AUDIO_CODEC_PRIORITY,
                         &default_downloads_dir(),
                     )
                     .is_none(),
@@ -1539,14 +1903,24 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let second = model
-            .add_single_url(
+            .add_single_url_with(
                 "https://example.com/second",
                 DEFAULT_QUALITY,
                 DEFAULT_AUDIO,
                 DEFAULT_CONTAINER,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 &default_downloads_dir(),
             )
             .expect("add one URL");
@@ -1575,6 +1949,13 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1606,6 +1987,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1621,6 +2007,11 @@ mod tests {
             Quality::P480,
             AudioQuality::Mute,
             Container::Webm,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1639,6 +2030,11 @@ mod tests {
             Quality::AudioOnly,
             DEFAULT_AUDIO,
             Container::Mkv,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1665,6 +2061,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let before: Vec<_> = model
@@ -1705,6 +2106,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().first().unwrap().id();
@@ -1725,6 +2131,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         let id = model.items().first().unwrap().id();
@@ -1751,6 +2162,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &destination,
         );
         let id = model.items().first().unwrap().id();
@@ -1810,6 +2226,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             destination,
         );
 
@@ -1853,6 +2274,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1885,6 +2311,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
 
@@ -1901,6 +2332,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         assert!(!model.is_finished());
@@ -1946,6 +2382,11 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
             &default_downloads_dir(),
         );
         assert!(model.set_running(true));

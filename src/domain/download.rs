@@ -73,16 +73,6 @@ impl AudioQuality {
         }
     }
 
-    /// 表のメニューボタンに出す短い表記。
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Best => "最高",
-            Self::Kbps192 => "192k",
-            Self::Kbps128 => "128k",
-            Self::Mute => "なし",
-        }
-    }
-
     pub fn index(self) -> usize {
         Self::ALL
             .iter()
@@ -124,6 +114,20 @@ impl Container {
         Self::Opus,
         Self::Flac,
     ];
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Mp4 => "汎用性が高く、多くの機器・アプリで再生しやすい形式です。",
+            Self::Mkv => {
+                "複数の映像・音声・字幕トラックを1つのファイルにまとめられるため、柔軟な収録・編集に向いています。"
+            }
+            Self::Webm => "軽量で、ブラウザでの再生やWeb配信に適しています。",
+            Self::M4a => "AAC音声を収める一般的な音声コンテナです。",
+            Self::Mp3 => "多くのプレイヤーで再生できる非可逆音声形式です。",
+            Self::Opus => "高効率な非可逆音声コーデックで、容量と音質のバランスに優れます。",
+            Self::Flac => "可逆圧縮で、音質を劣化させずに保存できます。",
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -225,6 +229,15 @@ pub struct DownloadSettings {
     quality: Quality,
     audio: AudioQuality,
     container: Container,
+    video_codec: VideoCodec,
+    video_codec_priority: [VideoCodec; 7],
+    video_codec_preset_index: usize,
+    video_codec_custom_priority: [usize; 7],
+    audio_container: Container,
+    audio_codec: AudioCodec,
+    audio_codec_priority: [AudioCodec; 7],
+    audio_codec_preset_index: usize,
+    audio_codec_custom_priority: [usize; 7],
     retries: usize,
 }
 
@@ -234,6 +247,15 @@ impl Default for DownloadSettings {
             quality: DEFAULT_QUALITY,
             audio: DEFAULT_AUDIO,
             container: DEFAULT_CONTAINER,
+            video_codec: DEFAULT_VIDEO_CODEC,
+            video_codec_priority: DEFAULT_VIDEO_CODEC_PRIORITY,
+            video_codec_preset_index: 0,
+            video_codec_custom_priority: [0, 1, 2, 3, 4, 5, 6],
+            audio_container: DEFAULT_AUDIO_CONTAINER,
+            audio_codec: DEFAULT_AUDIO_CODEC,
+            audio_codec_priority: DEFAULT_AUDIO_CODEC_PRIORITY,
+            audio_codec_preset_index: 0,
+            audio_codec_custom_priority: [0, 1, 2, 3, 4, 5, 6],
             retries: 3,
         }
     }
@@ -262,6 +284,100 @@ impl DownloadSettings {
 
     pub fn set_container(&mut self, container: Container) {
         self.container = container;
+    }
+
+    pub fn video_codec(&self) -> VideoCodec {
+        self.video_codec
+    }
+
+    pub fn set_video_codec(&mut self, video_codec: VideoCodec) {
+        self.video_codec = video_codec;
+    }
+
+    pub fn video_codec_priority(&self) -> &[VideoCodec; 7] {
+        &self.video_codec_priority
+    }
+
+    pub fn set_video_codec_priority(&mut self, priority: [VideoCodec; 7]) {
+        self.video_codec_priority = priority;
+        self.video_codec = priority[0];
+    }
+
+    pub fn video_codec_preset_index(&self) -> usize {
+        self.video_codec_preset_index
+    }
+
+    pub fn set_video_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
+        self.video_codec_preset_index = index;
+        self.video_codec_priority = priority;
+        self.video_codec = priority[0];
+        for (slot, value) in self
+            .video_codec_custom_priority
+            .iter_mut()
+            .zip(custom.iter())
+        {
+            *slot = *value;
+        }
+    }
+
+    pub fn video_codec_custom_priority(&self) -> &[usize; 7] {
+        &self.video_codec_custom_priority
+    }
+
+    pub fn audio_container(&self) -> Container {
+        self.audio_container
+    }
+
+    pub fn set_audio_container(&mut self, audio_container: Container) {
+        self.audio_container = audio_container;
+    }
+
+    pub fn audio_codec(&self) -> AudioCodec {
+        self.audio_codec
+    }
+
+    pub fn set_audio_codec(&mut self, audio_codec: AudioCodec) {
+        self.audio_codec = audio_codec;
+    }
+
+    pub fn audio_codec_priority(&self) -> &[AudioCodec; 7] {
+        &self.audio_codec_priority
+    }
+
+    pub fn set_audio_codec_priority(&mut self, priority: [AudioCodec; 7]) {
+        self.audio_codec_priority = priority;
+        self.audio_codec = priority[0];
+    }
+
+    pub fn audio_codec_preset_index(&self) -> usize {
+        self.audio_codec_preset_index
+    }
+
+    pub fn set_audio_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        self.audio_codec_preset_index = index;
+        self.audio_codec_priority = priority;
+        self.audio_codec = priority[0];
+        for (slot, value) in self
+            .audio_codec_custom_priority
+            .iter_mut()
+            .zip(custom.iter())
+        {
+            *slot = *value;
+        }
+    }
+
+    pub fn audio_codec_custom_priority(&self) -> &[usize; 7] {
+        &self.audio_codec_custom_priority
     }
 
     pub fn retries(&self) -> usize {
@@ -562,4 +678,285 @@ mod tests {
             assert_eq!(yt_dlp_url(url), url);
         }
     }
+}
+
+/// 映像コーデック。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodec {
+    H264,
+    H265,
+    Vp8,
+    Vp9,
+    Av1,
+    Theora,
+    Mpeg4,
+}
+
+impl VideoCodec {
+    pub const ALL: [Self; 7] = [
+        Self::H264,
+        Self::H265,
+        Self::Vp8,
+        Self::Vp9,
+        Self::Av1,
+        Self::Theora,
+        Self::Mpeg4,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::H265 => "h265",
+            Self::Vp8 => "vp8",
+            Self::Vp9 => "vp9",
+            Self::Av1 => "av1",
+            Self::Theora => "theora",
+            Self::Mpeg4 => "mpeg4",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(DEFAULT_VIDEO_CODEC)
+    }
+}
+
+pub const DEFAULT_VIDEO_CODEC: VideoCodec = VideoCodec::H264;
+
+/// 音声コーデック。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodec {
+    Aac,
+    Mp3,
+    Opus,
+    Vorbis,
+    Flac,
+    Alac,
+    Ac3,
+}
+
+impl AudioCodec {
+    pub const ALL: [Self; 7] = [
+        Self::Aac,
+        Self::Mp3,
+        Self::Opus,
+        Self::Vorbis,
+        Self::Flac,
+        Self::Alac,
+        Self::Ac3,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Mp3 => "mp3",
+            Self::Opus => "opus",
+            Self::Vorbis => "vorbis",
+            Self::Flac => "flac",
+            Self::Alac => "alac",
+            Self::Ac3 => "ac3",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(DEFAULT_AUDIO_CODEC)
+    }
+}
+
+pub const DEFAULT_AUDIO_CODEC: AudioCodec = AudioCodec::Aac;
+
+/// 映像コーデックの優先順位プリセット。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodecPreset {
+    Balanced,
+    Compatibility,
+    Compression,
+    Custom,
+}
+
+impl VideoCodecPreset {
+    pub const ALL: [Self; 4] = [
+        Self::Balanced,
+        Self::Compatibility,
+        Self::Compression,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "バランス",
+            Self::Compatibility => "互換性優先",
+            Self::Compression => "圧縮率優先",
+            Self::Custom => "カスタム",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Balanced => "容量と互換性のバランスを取ります",
+            Self::Compatibility => "古い端末や編集ソフト向けです",
+            Self::Compression => "容量を小さくしたい場合に選びます",
+            Self::Custom => "優先順位を自由に並べ替えます",
+        }
+    }
+
+    pub fn priority(self) -> [VideoCodec; 7] {
+        match self {
+            Self::Balanced => [
+                VideoCodec::Av1,
+                VideoCodec::Vp9,
+                VideoCodec::H264,
+                VideoCodec::H265,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Compatibility => [
+                VideoCodec::H264,
+                VideoCodec::H265,
+                VideoCodec::Vp9,
+                VideoCodec::Av1,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Compression => [
+                VideoCodec::Av1,
+                VideoCodec::Vp9,
+                VideoCodec::H265,
+                VideoCodec::H264,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Custom => DEFAULT_VIDEO_CODEC_PRIORITY,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
+    }
+}
+
+pub const DEFAULT_VIDEO_CODEC_PRIORITY: [VideoCodec; 7] = VideoCodec::ALL;
+
+/// 音声コーデックの優先順位プリセット。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodecPreset {
+    Balanced,
+    Compatibility,
+    HighQuality,
+    Compression,
+    Custom,
+}
+
+impl AudioCodecPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Balanced,
+        Self::Compatibility,
+        Self::HighQuality,
+        Self::Compression,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "バランス",
+            Self::Compatibility => "互換性優先",
+            Self::HighQuality => "高音質優先",
+            Self::Compression => "圧縮率優先",
+            Self::Custom => "カスタム",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Balanced => "通常利用に向きます",
+            Self::Compatibility => "再生環境を選ばない構成です",
+            Self::HighQuality => "可逆・高音質で保存します",
+            Self::Compression => "容量を小さくしたい場合に選びます",
+            Self::Custom => "優先順位を自由に並べ替えます",
+        }
+    }
+
+    pub fn priority(self) -> [AudioCodec; 7] {
+        match self {
+            Self::Balanced => [
+                AudioCodec::Aac,
+                AudioCodec::Opus,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Ac3,
+            ],
+            Self::Compatibility => [
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Ac3,
+                AudioCodec::Opus,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+            ],
+            Self::HighQuality => [
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Opus,
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Ac3,
+            ],
+            Self::Compression => [
+                AudioCodec::Opus,
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Ac3,
+            ],
+            Self::Custom => DEFAULT_AUDIO_CODEC_PRIORITY,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
+    }
+}
+
+pub const DEFAULT_AUDIO_CODEC_PRIORITY: [AudioCodec; 7] = AudioCodec::ALL;
+
+/// コーデック優先順位を「a > b > c」形式で表示する（先頭4件）。
+pub fn video_priority_label(priority: &[VideoCodec; 7]) -> String {
+    priority[..4]
+        .iter()
+        .map(|codec| codec.label())
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+/// 音声コーデック優先順位を「a > b > c」形式で表示する（先頭4件）。
+pub fn audio_priority_label(priority: &[AudioCodec; 7]) -> String {
+    priority[..4]
+        .iter()
+        .map(|codec| codec.label())
+        .collect::<Vec<_>>()
+        .join(" > ")
 }

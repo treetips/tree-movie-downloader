@@ -22,7 +22,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div};
+use gpui_kit::{
+    Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div, px,
+};
 
 use crate::application::download::queue::QueueItem;
 use crate::application::download::quick::{
@@ -30,16 +32,20 @@ use crate::application::download::quick::{
 };
 use crate::application::download::quick_url::{QuickUrlError, validate_quick_url};
 use crate::application::files::FileLauncher;
+use crate::application::settings::{resolve_audio_priority, resolve_video_priority};
 use crate::domain::download::{
-    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, ItemStatus, Quality, compact_url, resolve_container,
+    AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER,
+    DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset,
+    audio_priority_label, compact_url, container_index, resolve_container, video_priority_label,
 };
+use crate::presentation::app_view::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 use crate::presentation::updates::controller::UpdateController;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum QuickDownloadEvent {
     OpenBatch,
     OpenSettings,
@@ -57,6 +63,9 @@ pub struct QuickDownloadView {
     quality: Entity<SelectState<Vec<&'static str>>>,
     audio: Entity<SelectState<Vec<&'static str>>>,
     container: Entity<SelectState<Vec<&'static str>>>,
+    video_codec: Entity<SelectState<Vec<&'static str>>>,
+    audio_container: Entity<SelectState<Vec<&'static str>>>,
+    audio_codec: Entity<SelectState<Vec<&'static str>>>,
     default_quality: Quality,
     default_audio: AudioQuality,
     default_container: Container,
@@ -65,15 +74,20 @@ pub struct QuickDownloadView {
     job_id: Option<u64>,
     validation_error: Option<QuickUrlError>,
     action_error: Option<String>,
+    video_editor: Entity<CodecPriorityEditor>,
+    audio_editor: Entity<CodecPriorityEditor>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl QuickDownloadView {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         queue: Entity<QueueModel>,
         downloads: Entity<DownloadManager>,
         updates: Entity<UpdateController>,
         files: Arc<dyn FileLauncher>,
+        video_editor: Entity<CodecPriorityEditor>,
+        audio_editor: Entity<CodecPriorityEditor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -116,12 +130,9 @@ impl QuickDownloadView {
             )
         });
         let settings_container = queue.read(cx).settings().container();
-        let container_options = Container::options_for(default_quality);
-        let selected_container = resolve_container(default_quality, None, settings_container);
-        let selected_container_index = container_options
-            .iter()
-            .position(|container| *container == selected_container)
-            .unwrap_or(0);
+        let container_options = Container::VIDEO;
+        let selected_container_index =
+            container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
         let container_labels = container_options
             .iter()
             .map(|container| container.label())
@@ -130,6 +141,41 @@ impl QuickDownloadView {
             SelectState::new(
                 container_labels,
                 Some(IndexPath::new(selected_container_index)),
+                window,
+                cx,
+            )
+        });
+        let settings_snapshot = *queue.read(cx).settings();
+        let video_codec = cx.new(|cx| {
+            SelectState::new(
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(settings_snapshot.video_codec_preset_index())),
+                window,
+                cx,
+            )
+        });
+        let audio_container = cx.new(|cx| {
+            SelectState::new(
+                Container::AUDIO.map(Container::label).to_vec(),
+                Some(IndexPath::new(container_index(
+                    &Container::AUDIO,
+                    settings_snapshot.audio_container(),
+                    DEFAULT_AUDIO_CONTAINER,
+                ))),
+                window,
+                cx,
+            )
+        });
+        let audio_codec = cx.new(|cx| {
+            SelectState::new(
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(settings_snapshot.audio_codec_preset_index())),
                 window,
                 cx,
             )
@@ -169,9 +215,6 @@ impl QuickDownloadView {
                 QueueEvent::QualityDefaultChanged(quality) => {
                     this.sync_quality_default(*quality, window, cx);
                 }
-                QueueEvent::AudioDefaultChanged(audio) => {
-                    this.sync_audio_default(*audio, window, cx);
-                }
                 QueueEvent::ContainerDefaultChanged(container) => {
                     this.sync_container_default(*container, window, cx);
                 }
@@ -189,6 +232,9 @@ impl QuickDownloadView {
             quality,
             audio,
             container,
+            video_codec,
+            audio_container,
+            audio_codec,
             default_quality,
             default_audio,
             default_container: settings_container,
@@ -197,6 +243,8 @@ impl QuickDownloadView {
             job_id: None,
             validation_error: None,
             action_error: None,
+            video_editor,
+            audio_editor,
             _subscriptions: vec![
                 queue_subscription,
                 update_subscription,
@@ -355,16 +403,61 @@ impl QuickDownloadView {
             .selected_index(cx)
             .map(|index| AudioQuality::from_index(index.row))
             .unwrap_or(DEFAULT_AUDIO);
+        let settings = *self.queue.read(cx).settings();
         let container = self
             .container
             .read(cx)
             .selected_index(cx)
-            .and_then(|index| Container::options_for(quality).get(index.row).copied())
-            .unwrap_or(if quality == Quality::AudioOnly {
-                DEFAULT_AUDIO_CONTAINER
-            } else {
-                DEFAULT_CONTAINER
-            });
+            .and_then(|index| Container::VIDEO.get(index.row).copied())
+            .unwrap_or(DEFAULT_CONTAINER);
+        let video_preset_index = self
+            .video_codec
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| index.row)
+            .unwrap_or(0);
+        let video_custom = if video_preset_index == VideoCodecPreset::Custom.index() {
+            let mut list = self.video_editor.read(cx).priority.clone();
+            for index in 0..7 {
+                if !list.contains(&index) {
+                    list.push(index);
+                }
+            }
+            let mut array = [0usize; 7];
+            array.copy_from_slice(&list[..7]);
+            array
+        } else {
+            *settings.video_codec_custom_priority()
+        };
+        let video_priority = resolve_video_priority(video_preset_index, &video_custom);
+        let video_codec = video_priority[0];
+        let audio_container = self
+            .audio_container
+            .read(cx)
+            .selected_index(cx)
+            .and_then(|index| Container::AUDIO.get(index.row).copied())
+            .unwrap_or(settings.audio_container());
+        let audio_preset_index = self
+            .audio_codec
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| index.row)
+            .unwrap_or(0);
+        let audio_custom = if audio_preset_index == AudioCodecPreset::Custom.index() {
+            let mut list = self.audio_editor.read(cx).priority.clone();
+            for index in 0..7 {
+                if !list.contains(&index) {
+                    list.push(index);
+                }
+            }
+            let mut array = [0usize; 7];
+            array.copy_from_slice(&list[..7]);
+            array
+        } else {
+            *settings.audio_codec_custom_priority()
+        };
+        let audio_priority = resolve_audio_priority(audio_preset_index, &audio_custom);
+        let audio_codec = audio_priority[0];
         let destination = self
             .destination
             .read(cx)
@@ -381,9 +474,25 @@ impl QuickDownloadView {
                     quality,
                     audio,
                     container,
+                    video_codec,
+                    video_priority,
+                    audio_container,
+                    audio_codec,
+                    audio_priority,
                     &destination,
                 )?,
-                None => model.add_single_url(&url, quality, audio, container, &destination)?,
+                None => model.add_single_url_with(
+                    &url,
+                    quality,
+                    audio,
+                    container,
+                    video_codec,
+                    video_priority,
+                    audio_container,
+                    audio_codec,
+                    audio_priority,
+                    &destination,
+                )?,
             };
             cx.emit(QueueEvent::Changed);
             cx.notify();
@@ -549,7 +658,8 @@ impl QuickDownloadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let options = Container::options_for(quality);
+        let _ = quality;
+        let options = Container::VIDEO;
         let selected = options
             .iter()
             .position(|container| *container == selected)
@@ -682,49 +792,237 @@ impl QuickDownloadView {
                     )
                     .when(details_open, |this| {
                         this.child(
-                            h_flex()
+                            v_flex()
                                 .w_full()
                                 .gap_3()
                                 .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("画質"))
+                                    h_flex()
+                                        .gap_3()
                                         .child(
-                                            Select::new(&self.quality)
-                                                .id("quick-quality")
-                                                .accessibility_label("画質")
+                                            v_flex()
                                                 .w_full()
-                                                .disabled(settings_disabled),
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("画質"))
+                                                .child(
+                                                    Select::new(&self.quality)
+                                                        .id("quick-quality")
+                                                        .accessibility_label("画質")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
                                         ),
                                 )
                                 .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("音質"))
+                                    h_flex()
+                                        .h(if self.video_codec
+                                            .read(cx)
+                                            .selected_index(cx)
+                                            .map(|index| index.row)
+                                            .unwrap_or(0)
+                                            == VideoCodecPreset::Custom.index()
+                                        {
+                                            px(260.)
+                                        } else {
+                                            px(100.)
+                                        })
+                                        .gap_3()
+                                        .items_start()
                                         .child(
-                                            Select::new(&self.audio)
-                                                .id("quick-audio")
-                                                .accessibility_label("音質")
-                                                .w_full()
-                                                .disabled(settings_disabled),
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .justify_start()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("映像コンテナ"))
+                                                .child(
+                                                    Select::new(&self.container)
+                                                        .id("quick-container")
+                                                        .accessibility_label("映像コンテナ")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            Container::VIDEO[
+                                                                self.container
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0)
+                                                            ]
+                                                            .description(),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .justify_start()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("映像コーデック"))
+                                                .child(
+                                                    Select::new(&self.video_codec)
+                                                        .id("quick-video-codec")
+                                                        .accessibility_label("映像コーデック")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    v_flex()
+                                                        .text_xs()
+                                                        .gap_0()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child({
+                                                            let index = self
+                                                                .video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(
+                                                                VideoCodecPreset::from_index(index)
+                                                                    .description(),
+                                                            )
+                                                        })
+                                                        .child({
+                                                            let index = self
+                                                                .video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(video_priority_label(
+                                                                &VideoCodecPreset::from_index(index)
+                                                                    .priority(),
+                                                            ))
+                                                        })
+                                                        .when(
+                                                            self.video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0)
+                                                                == VideoCodecPreset::Custom.index(),
+                                                            |editor_area| {
+                                                                editor_area.child(render_codec_editor(
+                                                                    &self.video_editor, cx,
+                                                                ))
+                                                            },
+                                                        ),
+                                                ),
                                         ),
                                 )
                                 .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("コンテナ"))
+                                    h_flex()
+                                        .h(if self.audio_codec
+                                            .read(cx)
+                                            .selected_index(cx)
+                                            .map(|index| index.row)
+                                            .unwrap_or(0)
+                                            == AudioCodecPreset::Custom.index()
+                                        {
+                                            px(260.)
+                                        } else {
+                                            px(100.)
+                                        })
+                                        .gap_3()
+                                        .items_start()
                                         .child(
-                                            Select::new(&self.container)
-                                                .id("quick-container")
-                                                .accessibility_label("コンテナ")
-                                                .w_full()
-                                                .disabled(settings_disabled),
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .justify_start()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                                .child(
+                                                    Select::new(&self.audio_container)
+                                                        .id("quick-audio-container")
+                                                        .accessibility_label("音声コンテナ")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            Container::AUDIO[
+                                                                self.audio_container
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0)
+                                                            ]
+                                                            .description(),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .justify_start()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("音声コーデック"))
+                                                .child(
+                                                    Select::new(&self.audio_codec)
+                                                        .id("quick-audio-codec")
+                                                        .accessibility_label("音声コーデック")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    v_flex()
+                                                        .text_xs()
+                                                        .gap_0()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child({
+                                                            let index = self
+                                                                .audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(
+                                                                AudioCodecPreset::from_index(index)
+                                                                    .description(),
+                                                            )
+                                                        })
+                                                        .child({
+                                                            let index = self
+                                                                .audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(audio_priority_label(
+                                                                &AudioCodecPreset::from_index(index)
+                                                                    .priority(),
+                                                            ))
+                                                        })
+                                                        .when(
+                                                            self.audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0)
+                                                                == AudioCodecPreset::Custom.index(),
+                                                            |editor_area| {
+                                                                editor_area.child(render_codec_editor(
+                                                                    &self.audio_editor, cx,
+                                                                ))
+                                                            },
+                                                        ),
+                                                ),
                                         ),
                                 ),
                         )
