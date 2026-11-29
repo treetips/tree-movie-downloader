@@ -416,32 +416,50 @@ pub fn display_url(url: &str) -> String {
 ///
 /// bilibili の URL に言語プレフィックスが付いていると、yt-dlp の抽出器に
 /// マッチせず generic 抽出器へフォールバックしてダウンロードに失敗する。
-/// 対象を bilibili.com に限定し、言語プレフィックスとクエリ・フラグメントを
-/// 除去する。それ以外の URL はそのまま返す。
+/// 対象を bilibili.com に限定し、言語プレフィックスと追跡用パラメータを
+/// 除去する。視聴位置を指定する `p` / `t` は保持する。
+/// それ以外の URL はそのまま返す。
 pub fn yt_dlp_url(url: &str) -> String {
-    let Some(rest) = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-    else {
+    let Some((scheme, rest)) = url.split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    }) else {
         return url.to_string();
     };
     let (authority, path_and_query) = rest.split_once('/').unwrap_or((rest, ""));
     let host = authority.rsplit('@').next().unwrap_or(authority);
     let host = host.split(':').next().unwrap_or(host);
-    if host != "bilibili.com" && host != "www.bilibili.com" {
+    if !host.eq_ignore_ascii_case("bilibili.com") && !host.eq_ignore_ascii_case("www.bilibili.com")
+    {
         return url.to_string();
     }
 
-    let scheme = url
-        .split_once("://")
-        .map(|(scheme, _)| scheme)
-        .unwrap_or("https");
-    let path = path_and_query.split(['?', '#']).next().unwrap_or_default();
+    let without_fragment = path_and_query.split('#').next().unwrap_or_default();
+    let (path, query) = without_fragment
+        .split_once('?')
+        .unwrap_or((without_fragment, ""));
+    let query = keep_bilibili_query(query);
+    let suffix = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    };
     if path.is_empty() {
-        return format!("{scheme}://{authority}/");
+        return format!("{scheme}://{authority}/{suffix}");
     }
     let path = strip_language_prefix(path);
-    format!("{scheme}://{authority}/{path}")
+    format!("{scheme}://{authority}/{path}{suffix}")
+}
+
+/// 視聴位置を指定するパラメータだけを残す。
+fn keep_bilibili_query(query: &str) -> String {
+    query
+        .split('&')
+        .filter(|pair| {
+            let key = pair.split_once('=').map(|(key, _)| key).unwrap_or(pair);
+            key.eq_ignore_ascii_case("p") || key.eq_ignore_ascii_case("t")
+        })
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 /// パス先頭の言語プレフィックスを除去する。
@@ -498,6 +516,22 @@ mod tests {
         assert_eq!(
             yt_dlp_url("http://www.bilibili.com/en/video/BV1xx411c7mD"),
             "http://www.bilibili.com/video/BV1xx411c7mD"
+        );
+        assert_eq!(
+            yt_dlp_url("HTTPS://WWW.BILIBILI.COM/ja/video/BV1xx411c7mD?spm_id_from=1"),
+            "HTTPS://WWW.BILIBILI.COM/video/BV1xx411c7mD"
+        );
+    }
+
+    #[test]
+    fn keeps_bilibili_viewing_position_parameters() {
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/ja/video/BV1xx411c7mD?p=2&spm_id_from=333&t=30"),
+            "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=30"
+        );
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/video/BV1xx411c7mD?t=60#reply"),
+            "https://www.bilibili.com/video/BV1xx411c7mD?t=60"
         );
     }
 

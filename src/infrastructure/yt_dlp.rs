@@ -1531,6 +1531,12 @@ mod tests {
             compact_url(&task.url),
             "bilibili.com/ja/video/BV1xx411c7mD?spm_id_from=333.1007"
         );
+
+        task.url = "https://www.bilibili.com/ja/video/BV1xx411c7mD?p=2&spm_id_from=1".into();
+        assert_eq!(
+            yt_dlp_url(&task.url),
+            "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
+        );
     }
 
     #[test]
