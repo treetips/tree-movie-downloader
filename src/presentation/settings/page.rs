@@ -867,24 +867,28 @@ impl SettingsPage {
     /// 映像コーデックのカスタム優先順位を1つ移動する。
     fn move_video_codec(
         &mut self,
-        index: usize,
+        codec: VideoCodec,
         up: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let list = &mut self.settings.video_codec_custom_priority;
+        let position = match list.iter().position(|index| *index == codec.index()) {
+            Some(position) => position,
+            None => return,
+        };
         let target = if up {
-            match index.checked_sub(1) {
+            match position.checked_sub(1) {
                 Some(target) => target,
                 None => return,
             }
         } else {
-            (index + 1).min(list.len() - 1)
+            match list.get(position + 1) {
+                Some(_) => position + 1,
+                None => return,
+            }
         };
-        if target == index {
-            return;
-        }
-        list.swap(index, target);
+        list.swap(position, target);
         let priority = decode_video_priority(list);
         self.settings.video_codec_index = priority[0].index();
         let preset_index = self.settings.video_codec_preset_index;
@@ -903,24 +907,28 @@ impl SettingsPage {
     /// 音声コーデックのカスタム優先順位を1つ移動する。
     fn move_audio_codec(
         &mut self,
-        index: usize,
+        codec: AudioCodec,
         up: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let list = &mut self.settings.audio_codec_custom_priority;
+        let position = match list.iter().position(|index| *index == codec.index()) {
+            Some(position) => position,
+            None => return,
+        };
         let target = if up {
-            match index.checked_sub(1) {
+            match position.checked_sub(1) {
                 Some(target) => target,
                 None => return,
             }
         } else {
-            (index + 1).min(list.len() - 1)
+            match list.get(position + 1) {
+                Some(_) => position + 1,
+                None => return,
+            }
         };
-        if target == index {
-            return;
-        }
-        list.swap(index, target);
+        list.swap(position, target);
         let priority = decode_audio_priority(list);
         self.settings.audio_codec_index = priority[0].index();
         let preset_index = self.settings.audio_codec_preset_index;
@@ -1626,10 +1634,10 @@ impl Render for SettingsPage {
                                                                                         this.toggle_video_codec(*target, *checked, window, cx);
                                                                                     })),
                                                                                 cx.listener(move |this, _, window, cx| {
-                                                                                    this.move_video_codec(index, true, window, cx);
+                                                                                    this.move_video_codec(*target, true, window, cx);
                                                                                 }),
                                                                                 cx.listener(move |this, _, window, cx| {
-                                                                                    this.move_video_codec(index, false, window, cx);
+                                                                                    this.move_video_codec(*target, false, window, cx);
                                                                                 }),
                                                                             )
                                                                             .into_any_element()
@@ -1715,10 +1723,10 @@ impl Render for SettingsPage {
                                                                                         this.toggle_audio_codec(*target, *checked, window, cx);
                                                                                     })),
                                                                                 cx.listener(move |this, _, window, cx| {
-                                                                                    this.move_audio_codec(index, true, window, cx);
+                                                                                    this.move_audio_codec(*target, true, window, cx);
                                                                                 }),
                                                                                 cx.listener(move |this, _, window, cx| {
-                                                                                    this.move_audio_codec(index, false, window, cx);
+                                                                                    this.move_audio_codec(*target, false, window, cx);
                                                                                 }),
                                                                             )
                                                                             .into_any_element()

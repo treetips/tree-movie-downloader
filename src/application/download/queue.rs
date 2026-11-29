@@ -1067,6 +1067,7 @@ impl Queue {
         Some(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn replace_completed_single_url(
         &mut self,
         id: u64,
@@ -1074,6 +1075,11 @@ impl Queue {
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: &str,
     ) -> Option<u64> {
         let url = url.trim();
@@ -1093,11 +1099,11 @@ impl Queue {
             quality,
             audio,
             container,
-            self.settings.video_codec(),
-            *self.settings.video_codec_priority(),
-            self.settings.audio_container(),
-            self.settings.audio_codec(),
-            *self.settings.audio_codec_priority(),
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
             destination,
             true,
         );
@@ -1813,6 +1819,11 @@ mod tests {
                 DEFAULT_QUALITY,
                 DEFAULT_AUDIO,
                 DEFAULT_CONTAINER,
+                DEFAULT_VIDEO_CODEC,
+                DEFAULT_VIDEO_CODEC_PRIORITY,
+                DEFAULT_AUDIO_CONTAINER,
+                DEFAULT_AUDIO_CODEC,
+                DEFAULT_AUDIO_CODEC_PRIORITY,
                 "/tmp",
             )
             .expect("replace completed URL");

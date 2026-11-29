@@ -992,17 +992,23 @@ fn format_spec(task: &DownloadTask) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn format_sort(
-    _video_codec: VideoCodec,
+    video_codec: VideoCodec,
     video_codec_priority: &[VideoCodec; 7],
-    _audio_codec: AudioCodec,
+    audio_codec: AudioCodec,
     audio_codec_priority: &[AudioCodec; 7],
 ) -> String {
     let mut parts = Vec::new();
+    parts.push(format!("vcodec:{}", video_codec.label()));
     for codec in video_codec_priority {
-        parts.push(format!("vcodec:{}", codec.label()));
+        if *codec != video_codec {
+            parts.push(format!("vcodec:{}", codec.label()));
+        }
     }
+    parts.push(format!("acodec:{}", audio_codec.label()));
     for codec in audio_codec_priority {
-        parts.push(format!("acodec:{}", codec.label()));
+        if *codec != audio_codec {
+            parts.push(format!("acodec:{}", codec.label()));
+        }
     }
     parts.join(",")
 }

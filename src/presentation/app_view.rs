@@ -2613,9 +2613,26 @@ impl AppView {
         } else {
             data.settings.audio_codec_custom_priority = priority.to_vec();
         }
-        let settings = data.settings.clone();
+        if video {
+            data.settings.video_codec_preset_index = VideoCodecPreset::Custom.index();
+        } else {
+            data.settings.audio_codec_preset_index = AudioCodecPreset::Custom.index();
+        }
+        let video_preset = data.settings.video_codec_preset_index;
+        let audio_preset = data.settings.audio_codec_preset_index;
+        let video_custom = data.settings.video_codec_custom_priority.clone();
+        let audio_custom = data.settings.audio_codec_custom_priority.clone();
         self.queue.update(cx, |model, cx| {
-            apply_download_settings(model, &settings);
+            model.set_video_codec_preset(
+                video_preset,
+                resolve_video_priority(video_preset, &video_custom),
+                &video_custom,
+            );
+            model.set_audio_codec_preset(
+                audio_preset,
+                resolve_audio_priority(audio_preset, &audio_custom),
+                &audio_custom,
+            );
             cx.emit(QueueEvent::Changed);
             cx.notify();
         });

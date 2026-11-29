@@ -6,7 +6,9 @@ use std::ops::{Deref, DerefMut};
 use gpui_kit::EventEmitter;
 
 use crate::application::download::queue::{Queue, QueueItem};
-use crate::domain::download::{AudioQuality, Container, ItemStatus, Quality, Site};
+use crate::domain::download::{
+    AudioCodec, AudioQuality, Container, ItemStatus, Quality, Site, VideoCodec,
+};
 
 #[cfg(test)]
 use crate::domain::download::{
@@ -143,6 +145,7 @@ impl QueueModel {
         self.metadata_generations.clear();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn replace_completed_single_url(
         &mut self,
         id: u64,
@@ -150,6 +153,11 @@ impl QueueModel {
         quality: Quality,
         audio: AudioQuality,
         container: Container,
+        video_codec: VideoCodec,
+        video_codec_priority: [VideoCodec; 7],
+        audio_container: Container,
+        audio_codec: AudioCodec,
+        audio_codec_priority: [AudioCodec; 7],
         destination: &str,
     ) -> Option<u64> {
         let replacement = self.queue.replace_completed_single_url(
@@ -158,6 +166,11 @@ impl QueueModel {
             quality,
             audio,
             container,
+            video_codec,
+            video_codec_priority,
+            audio_container,
+            audio_codec,
+            audio_codec_priority,
             destination,
         )?;
         self.thumbnails.remove(&id);

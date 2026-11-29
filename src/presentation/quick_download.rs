@@ -474,6 +474,11 @@ impl QuickDownloadView {
                     quality,
                     audio,
                     container,
+                    video_codec,
+                    video_priority,
+                    audio_container,
+                    audio_codec,
+                    audio_priority,
                     &destination,
                 )?,
                 None => model.add_single_url_with(
