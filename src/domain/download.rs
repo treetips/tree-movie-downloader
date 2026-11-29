@@ -890,6 +890,15 @@ impl VideoCodecPreset {
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
     }
+
+    /// 優先順位配列から一致するプリセットを求める。一致しなければ `Custom`。
+    pub fn from_video_priority(priority: &[VideoCodec; 7]) -> Self {
+        Self::ALL
+            .iter()
+            .find(|preset| preset.priority() == *priority)
+            .copied()
+            .unwrap_or(Self::Custom)
+    }
 }
 
 pub const DEFAULT_VIDEO_CODEC_PRIORITY: [VideoCodec; 7] = VideoCodec::ALL;
@@ -981,6 +990,15 @@ impl AudioCodecPreset {
 
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
+    }
+
+    /// 優先順位配列から一致するプリセットを求める。一致しなければ `Custom`。
+    pub fn from_audio_priority(priority: &[AudioCodec; 7]) -> Self {
+        Self::ALL
+            .iter()
+            .find(|preset| preset.priority() == *priority)
+            .copied()
+            .unwrap_or(Self::Custom)
     }
 }
 

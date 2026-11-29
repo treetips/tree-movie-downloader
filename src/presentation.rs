@@ -7,3 +7,4 @@ pub mod wallpaper;
 
 pub mod app_view;
 pub mod app_view_model;
+pub mod codec_editor;

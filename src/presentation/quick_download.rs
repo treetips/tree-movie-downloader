@@ -38,7 +38,7 @@ use crate::domain::download::{
     DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset,
     audio_priority_label, compact_url, container_index, resolve_container, video_priority_label,
 };
-use crate::presentation::app_view::{CodecPriorityEditor, render_codec_editor};
+use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
