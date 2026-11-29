@@ -100,10 +100,10 @@ pub enum Container {
 }
 
 impl Container {
-    /// 映像用コンテナ。
-    pub const VIDEO: [Self; 3] = [Self::Mp4, Self::Mkv, Self::Webm];
-    /// 音声用コンテナ。
-    pub const AUDIO: [Self; 4] = [Self::M4a, Self::Mp3, Self::Opus, Self::Flac];
+    /// 映像用コンテナ。新しい順に並べる。
+    pub const VIDEO: [Self; 3] = [Self::Mkv, Self::Mp4, Self::Webm];
+    /// 音声用コンテナ。新しい順に並べる。
+    pub const AUDIO: [Self; 4] = [Self::Opus, Self::Flac, Self::M4a, Self::Mp3];
     /// 設定画面など、すべてのコンテナを並べるときの順序。
     pub const ALL: [Self; 7] = [
         Self::Mp4,
@@ -207,6 +207,17 @@ pub fn resolve_container(
                 .then_some(settings_container)
         })
         .unwrap_or(fallback)
+}
+
+/// 保存されたインデックスから音声用コンテナを解決する。
+///
+/// 映像用コンテナのインデックスが保存されていた場合など、音声用として不正な値は既定値へ戻す。
+pub fn audio_container_from_index(index: usize) -> Container {
+    Container::ALL
+        .get(index)
+        .copied()
+        .filter(|container| container.is_audio())
+        .unwrap_or(DEFAULT_AUDIO_CONTAINER)
 }
 
 pub fn container_index(options: &[Container], selected: Container, fallback: Container) -> usize {
@@ -618,6 +629,38 @@ pub(crate) fn nonempty_metadata(value: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_options_are_ordered_newest_first() {
+        assert_eq!(
+            Container::VIDEO,
+            [Container::Mkv, Container::Mp4, Container::Webm]
+        );
+        assert_eq!(
+            Container::AUDIO,
+            [
+                Container::Opus,
+                Container::Flac,
+                Container::M4a,
+                Container::Mp3
+            ]
+        );
+    }
+
+    #[test]
+    fn audio_container_index_only_accepts_audio_containers() {
+        for container in Container::AUDIO {
+            assert_eq!(audio_container_from_index(container.index()), container);
+        }
+        for index in [
+            Container::Mp4.index(),
+            Container::Mkv.index(),
+            Container::Webm.index(),
+            99,
+        ] {
+            assert_eq!(audio_container_from_index(index), DEFAULT_AUDIO_CONTAINER);
+        }
+    }
 
     #[test]
     fn normalizes_bilibili_urls_with_language_prefixes_and_queries() {

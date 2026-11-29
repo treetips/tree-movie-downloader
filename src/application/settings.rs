@@ -7,6 +7,7 @@ use crate::application::download::queue::Queue;
 use crate::domain::download::{
     AudioCodec, AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO_CODEC_PRIORITY,
     DEFAULT_VIDEO_CODEC_PRIORITY, Quality, VideoCodec, VideoCodecPreset,
+    audio_container_from_index,
 };
 use crate::domain::settings::{AppSettings, WallpaperSource};
 
@@ -74,7 +75,7 @@ pub fn apply_download_settings(queue: &mut Queue, settings: &AppSettings) {
         video_priority,
         &settings.video_codec_custom_priority,
     );
-    queue.set_audio_container(Container::from_index(settings.audio_container_index));
+    queue.set_audio_container(audio_container_from_index(settings.audio_container_index));
     queue.set_audio_codec(AudioCodec::from_index(settings.audio_codec_index));
     let audio_preset = AudioCodecPreset::from_index(settings.audio_codec_preset_index);
     let audio_priority = if audio_preset == AudioCodecPreset::Custom {
@@ -172,6 +173,7 @@ mod tests {
             quality_index: Quality::P720.index(),
             audio_index: AudioQuality::Kbps128.index(),
             container_index: Container::Mkv.index(),
+            audio_container_index: Container::Flac.index(),
             retries: 5,
             ..AppSettings::default()
         };
@@ -181,6 +183,7 @@ mod tests {
         assert_eq!(queue.settings().quality(), Quality::P720);
         assert_eq!(queue.settings().audio(), AudioQuality::Kbps128);
         assert_eq!(queue.settings().container(), Container::Mkv);
+        assert_eq!(queue.settings().audio_container(), Container::Flac);
         assert_eq!(queue.settings().retries(), 5);
         assert_eq!(
             queue.destinations(),

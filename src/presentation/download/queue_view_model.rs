@@ -23,6 +23,7 @@ pub enum QueueEvent {
     Changed,
     QualityDefaultChanged(Quality),
     ContainerDefaultChanged(Container),
+    AudioContainerDefaultChanged(Container),
 }
 
 pub struct QueueModel {

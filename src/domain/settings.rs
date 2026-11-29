@@ -482,6 +482,10 @@ mod tests {
             crate::domain::download::Container::from_index(settings.container_index),
             DEFAULT_CONTAINER
         );
+        assert_eq!(
+            crate::domain::download::audio_container_from_index(settings.audio_container_index),
+            DEFAULT_AUDIO_CONTAINER
+        );
     }
 
     #[test]
@@ -499,5 +503,6 @@ mod tests {
         assert_eq!(crate::domain::download::Quality::P1080.index(), 1);
         assert_eq!(crate::domain::download::AudioQuality::Best.index(), 0);
         assert_eq!(crate::domain::download::Container::Mp4.index(), 0);
+        assert_eq!(crate::domain::download::Container::M4a.index(), 3);
     }
 }
