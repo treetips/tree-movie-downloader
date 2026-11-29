@@ -1053,17 +1053,27 @@ impl AppView {
                 controller.is_installing() || controller.is_library_installing(),
             )
         };
+        // 更新の確認とインストールを1つのボタンに統合する。位置は従来の
+        // インストールボタンがあった操作行に固定する。
         let update_action = match &update_state {
-            UpdateState::Available(_) => Some(
-                Button::new("install-app-update-about")
-                    .primary()
-                    .flex_1()
-                    .label("インストール")
-                    .disabled(checking || installing)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_app_update_dialog(window, cx);
-                    })),
-            ),
+            UpdateState::Available(_) => Button::new("install-app-update-about")
+                .primary()
+                .flex_1()
+                .label("インストール")
+                .disabled(checking || installing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_app_update_dialog(window, cx);
+                })),
+            _ => Button::new("check-update")
+                .flex_1()
+                .label("アップデートを確認")
+                .loading(checking)
+                .disabled(checking || installing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.check_for_updates(window, cx);
+                })),
+        };
+        let relaunch_action = match &update_state {
             UpdateState::Installed { .. } => Some(
                 Button::new("relaunch-app-update-about")
                     .success()
@@ -1121,47 +1131,48 @@ impl AppView {
                         .gap_6()
                         .px_6()
                         .py_8()
-                        .child(
+                        .child(about_section(
+                            "アプリケーション",
                             v_flex()
-                                .items_center()
                                 .gap_2()
                                 .child(
-                                    img("images/icon-tree-01.png")
-                                        .w(px(72.))
-                                        .h(px(80.))
-                                        .object_fit(ObjectFit::Contain),
+                                    v_flex()
+                                        .items_start()
+                                        .gap_2()
+                                        .child(
+                                            img("images/icon-tree-01.png")
+                                                .w(px(72.))
+                                                .h(px(80.))
+                                                .object_fit(ObjectFit::Contain),
+                                        )
+                                        .child(
+                                            div().text_xl().font_semibold().child(APP_DISPLAY_NAME),
+                                        ),
                                 )
-                                .child(div().text_xl().font_semibold().child(APP_DISPLAY_NAME)),
-                        )
-                        .child(Separator::horizontal())
-                        .child(about_row("バージョン", APP_VERSION.to_string(), cx))
-                        .child(about_row(
-                            "GitHub",
-                            Link::new("about-github")
-                                .href("https://github.com/treetips/tree-movie-downloader")
-                                .child("https://github.com/treetips/tree-movie-downloader"),
+                                .child(about_row("バージョン", APP_VERSION.to_string(), cx))
+                                .child(about_row(
+                                    "GitHub",
+                                    Link::new("about-github")
+                                        .href("https://github.com/treetips/tree-movie-downloader")
+                                        .child("https://github.com/treetips/tree-movie-downloader"),
+                                    cx,
+                                ))
+                                .child(about_row(
+                                    "Copyright",
+                                    "Copyright @2026 treetips555",
+                                    cx,
+                                ))
+                                .child(about_row("yt-dlp", yt_dlp_version, cx))
+                                .child(about_row("ffmpeg", ffmpeg_version, cx))
+                                .child(about_row("Deno", deno_version, cx)),
                             cx,
                         ))
-                        .child(about_row("Copyright", "Copyright @2026 treetips555", cx))
-                        .child(about_row("yt-dlp", yt_dlp_version, cx))
-                        .child(about_row("ffmpeg", ffmpeg_version, cx))
-                        .child(about_row("Deno", deno_version, cx))
                         .child(Separator::horizontal())
-                        .child(
+                        .child(about_section(
+                            "アップデート",
                             v_flex()
-                                .gap_2()
-                                .child(div().text_sm().font_medium().child("アップデート"))
+                                .gap_4()
                                 .child(
-                                    Button::new("check-update")
-                                        .label("アップデートを確認")
-                                        .loading(checking)
-                                        .disabled(checking || installing)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.check_for_updates(window, cx);
-                                        })),
-                                ),
-                        )
-                        .child(
                             h_flex()
                                 .w_full()
                                 .items_start()
@@ -1299,18 +1310,16 @@ impl AppView {
                                 }),
                             )
                         )
-                        .when(
-                            update_action.is_some() || library_update_action.is_some(),
-                            |this| {
-                                this.child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .children(update_action)
-                                        .children(library_update_action),
-                                )
-                            },
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .child(update_action)
+                                .children(library_update_action)
+                                .children(relaunch_action),
                         ),
+                            cx,
+                        )),
                 ),
         )
     }
@@ -2064,6 +2073,23 @@ pub(crate) const APP_UPDATE_COMPLETED_MESSAGE: &str =
 
 pub(crate) fn app_update_available_message(version: &str) -> String {
     format!("アプリを v{version} にアップデートできます。")
+}
+
+fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_6()
+        .child(
+            div()
+                .w_24()
+                .flex_shrink_0()
+                .text_sm()
+                .font_medium()
+                .text_color(cx.theme().muted_foreground)
+                .child(name),
+        )
+        .child(div().flex_1().min_w_0().child(content))
 }
 
 fn about_row(label: &'static str, value: impl IntoElement, cx: &App) -> impl IntoElement {
