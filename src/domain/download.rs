@@ -800,9 +800,9 @@ impl VideoCodecPreset {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Balanced => "容量と互換性のバランス。av1 > vp9 > h264 > h265",
-            Self::Compatibility => "古い端末や編集ソフト向け。h264 > h265 > vp9 > av1",
-            Self::Compression => "容量を小さくしたい。av1 > vp9 > h265 > h264",
+            Self::Balanced => "容量と互換性のバランスを取ります",
+            Self::Compatibility => "古い端末や編集ソフト向けです",
+            Self::Compression => "容量を小さくしたい場合に選びます",
             Self::Custom => "優先順位を自由に並べ替えます",
         }
     }
@@ -882,10 +882,10 @@ impl AudioCodecPreset {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Balanced => "通常利用。aac > opus > mp3 > vorbis > flac",
-            Self::Compatibility => "再生環境を選ばない。aac > mp3 > ac3 > opus > vorbis > flac",
-            Self::HighQuality => "可逆・高音質。flac > alac > opus > aac > mp3",
-            Self::Compression => "容量を小さくしたい。opus > aac > mp3 > vorbis > flac",
+            Self::Balanced => "通常利用に向きます",
+            Self::Compatibility => "再生環境を選ばない構成です",
+            Self::HighQuality => "可逆・高音質で保存します",
+            Self::Compression => "容量を小さくしたい場合に選びます",
             Self::Custom => "優先順位を自由に並べ替えます",
         }
     }

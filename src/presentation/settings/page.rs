@@ -51,6 +51,7 @@ const FILENAME_VARIABLES: [(&str, &str); 11] = [
 use crate::domain::download::{
     AudioCodec, AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY,
     DownloadSettings, Quality, RETRY_CHOICES, RETRY_LABELS, VideoCodec, VideoCodecPreset,
+    audio_priority_label, video_priority_label,
 };
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_layer};
@@ -1578,10 +1579,25 @@ impl Render for SettingsPage {
                                                                     )),
                                                             )
                                                             .child(
-                                                                div()
+                                                                v_flex()
                                                                     .text_xs()
                                                                     .text_color(cx.theme().muted_foreground)
-                                                                    .child(VideoCodecPreset::from_index(self.settings.video_codec_preset_index).description()),
+                                                                    .child(
+                                                                        div().child(
+                                                                            VideoCodecPreset::from_index(
+                                                                                self.settings.video_codec_preset_index,
+                                                                            )
+                                                                            .description(),
+                                                                        ),
+                                                                    )
+                                                                    .child(
+                                                                        div().child(video_priority_label(
+                                                                            &VideoCodecPreset::from_index(
+                                                                                self.settings.video_codec_preset_index,
+                                                                            )
+                                                                            .priority(),
+                                                                        )),
+                                                                    ),
                                                             )
                                                             .when(
                                                                 VideoCodecPreset::from_index(self.settings.video_codec_preset_index) == VideoCodecPreset::Custom,
@@ -1652,10 +1668,25 @@ impl Render for SettingsPage {
                                                                     )),
                                                             )
                                                             .child(
-                                                                div()
+                                                                v_flex()
                                                                     .text_xs()
                                                                     .text_color(cx.theme().muted_foreground)
-                                                                    .child(AudioCodecPreset::from_index(self.settings.audio_codec_preset_index).description()),
+                                                                    .child(
+                                                                        div().child(
+                                                                            AudioCodecPreset::from_index(
+                                                                                self.settings.audio_codec_preset_index,
+                                                                            )
+                                                                            .description(),
+                                                                        ),
+                                                                    )
+                                                                    .child(
+                                                                        div().child(audio_priority_label(
+                                                                            &AudioCodecPreset::from_index(
+                                                                                self.settings.audio_codec_preset_index,
+                                                                            )
+                                                                            .priority(),
+                                                                        )),
+                                                                    ),
                                                             )
                                                             .when(
                                                                 AudioCodecPreset::from_index(self.settings.audio_codec_preset_index) == AudioCodecPreset::Custom,
