@@ -12,7 +12,6 @@ use gpui_kit::component::{
     WindowExt as _,
     alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants},
-    checkbox::Checkbox,
     h_flex,
     input::{Textarea, TextareaState},
     link::Link,
@@ -42,6 +41,7 @@ use crate::domain::download::{
 };
 use crate::domain::settings::WallpaperSource;
 use crate::presentation::app_view_model::{AppViewModel, Page};
+use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_table::render_queue;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
@@ -56,130 +56,6 @@ use crate::presentation::updates::controller::{
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_image_from_data, wallpaper_layer};
 
 gpui_kit::actions!([AddUrls, StartOrPause, RetryFailed, CheckForUpdates, QuitApp]);
-
-/// カスタム優先順位エディタを描画する（固定高さ）。
-pub(crate) fn render_codec_editor(
-    editor: &Entity<CodecPriorityEditor>,
-    cx: &App,
-) -> gpui_kit::AnyElement {
-    let labels = editor.read(cx).labels();
-    let rows: Vec<gpui_kit::AnyElement> = labels
-        .iter()
-        .enumerate()
-        .map(|(index, label)| {
-            let checked = editor.read(cx).priority.contains(&index);
-            let id = format!("codec-priority-inline-{}", index);
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap_2()
-                .child(
-                    Checkbox::new(id.clone())
-                        .checked(checked)
-                        .label(*label)
-                        .on_click({
-                            let editor = editor.clone();
-                            move |checked, _, cx| {
-                                editor.update(cx, |state, cx| {
-                                    state.toggle(index, *checked);
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                )
-                .child(
-                    Button::new(format!("{id}-up"))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronUp)
-                        .disabled(!checked || index == 0)
-                        .on_click({
-                            let editor = editor.clone();
-                            move |_, _, cx| {
-                                editor.update(cx, |state, cx| {
-                                    state.move_item(index, true);
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                )
-                .child(
-                    Button::new(format!("{id}-down"))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronDown)
-                        .disabled(!checked)
-                        .on_click({
-                            let editor = editor.clone();
-                            move |_, _, cx| {
-                                editor.update(cx, |state, cx| {
-                                    state.move_item(index, false);
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                )
-                .into_any_element()
-        })
-        .collect();
-    v_flex()
-        .w_full()
-        .h(px(150.))
-        .gap_0()
-        .children(rows)
-        .into_any_element()
-}
-
-/// カスタムコーデック優先順位ダイアログの状態。
-pub(crate) struct CodecPriorityEditor {
-    video: bool,
-    pub(crate) priority: Vec<usize>,
-}
-
-impl CodecPriorityEditor {
-    fn labels(&self) -> Vec<&'static str> {
-        if self.video {
-            crate::domain::download::VideoCodec::ALL
-                .iter()
-                .map(|codec| codec.label())
-                .collect()
-        } else {
-            crate::domain::download::AudioCodec::ALL
-                .iter()
-                .map(|codec| codec.label())
-                .collect()
-        }
-    }
-
-    fn toggle(&mut self, index: usize, enabled: bool) {
-        if enabled {
-            if !self.priority.contains(&index) {
-                self.priority.push(index);
-            }
-        } else {
-            self.priority.retain(|value| *value != index);
-        }
-    }
-
-    fn move_item(&mut self, index: usize, up: bool) {
-        let position = match self.priority.iter().position(|value| *value == index) {
-            Some(position) => position,
-            None => return,
-        };
-        let target = if up {
-            match position.checked_sub(1) {
-                Some(target) => target,
-                None => return,
-            }
-        } else {
-            match self.priority.get(position + 1) {
-                Some(_) => position + 1,
-                None => return,
-            }
-        };
-        self.priority.swap(position, target);
-    }
-}
 
 pub struct AppView {
     tool_bootstrap: Entity<ToolBootstrap>,
@@ -220,14 +96,8 @@ pub struct AppView {
 
 impl AppView {
     pub fn new(window: &mut Window, services: AppServices, cx: &mut Context<Self>) -> Self {
-        let codec_editor_video = cx.new(|_| CodecPriorityEditor {
-            video: true,
-            priority: (0..7).collect(),
-        });
-        let codec_editor_audio = cx.new(|_| CodecPriorityEditor {
-            video: false,
-            priority: (0..7).collect(),
-        });
+        let codec_editor_video = cx.new(|_| CodecPriorityEditor::new(true));
+        let codec_editor_audio = cx.new(|_| CodecPriorityEditor::new(false));
         let (settings_save_sender, save_receiver) = smol::channel::unbounded::<StagedSettings>();
         let save_store = services.settings.clone();
         let save_view = cx.entity().downgrade();

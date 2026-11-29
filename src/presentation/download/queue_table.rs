@@ -19,8 +19,13 @@ use gpui_kit::*;
 
 use crate::application::download::queue::QueueItem;
 use crate::application::files::FileLauncher;
+use crate::application::settings::{resolve_audio_priority, resolve_video_priority};
 use crate::domain::download::{
-    AudioCodec, Container, ItemStatus, Quality, Site, VideoCodec, compact_url, display_url,
+    AudioCodecPreset, Container, ItemStatus, Quality, Site, VideoCodecPreset, audio_priority_label,
+    compact_url, display_url, video_priority_label,
+};
+use crate::presentation::codec_editor::{
+    CodecChangeCallback, CodecPriorityEditor, render_codec_editor_with,
 };
 use crate::presentation::download::activity_log::{logs_as_text, render_site_logs};
 use crate::presentation::download::download_manager::DownloadManager;
@@ -268,12 +273,34 @@ fn site_section(
     let rows: Vec<AnyElement> = items
         .into_iter()
         .map(|item| {
+            let video_editor = cx.new(|_| {
+                let mut editor = CodecPriorityEditor::new(true);
+                editor.priority = item
+                    .video_codec_priority()
+                    .iter()
+                    .map(|codec| codec.index())
+                    .collect();
+                editor
+            });
+            let audio_editor = cx.new(|_| {
+                let mut editor = CodecPriorityEditor::new(false);
+                editor.priority = item
+                    .audio_codec_priority()
+                    .iter()
+                    .map(|codec| codec.index())
+                    .collect();
+                editor
+            });
             queue_row(
                 model.clone(),
                 item,
                 destinations,
                 running,
                 files.clone(),
+                RowCodecEditors {
+                    video: video_editor,
+                    audio: audio_editor,
+                },
                 cx,
             )
         })
@@ -450,15 +477,27 @@ fn queue_row(
     destinations: &[String],
     running: bool,
     files: Arc<dyn FileLauncher>,
+    editors: RowCodecEditors,
     cx: &mut App,
 ) -> AnyElement {
     let border = status_border_color(item.status(), cx);
     let access = settings_access(item.status());
     let row_model = model.clone();
+    let video_preset = VideoCodecPreset::from_video_priority(item.video_codec_priority());
+    let audio_preset = AudioCodecPreset::from_audio_priority(item.audio_codec_priority());
+    let video_custom =
+        video_preset == VideoCodecPreset::Custom && access == SettingsAccess::Editable;
+    let audio_custom =
+        audio_preset == AudioCodecPreset::Custom && access == SettingsAccess::Editable;
+    let row_height = if video_custom || audio_custom {
+        px(216.)
+    } else {
+        px(54.)
+    };
 
     h_flex()
         .w_full()
-        .h(px(54.))
+        .h(row_height)
         .items_center()
         .border_l(px(3.))
         .border_color(border)
@@ -474,7 +513,7 @@ fn queue_row(
             W_CONTAINER,
         ))
         .child(cell(
-            video_codec_menu(row_model.clone(), &item, access, cx),
+            video_codec_menu(row_model.clone(), &item, access, editors.video.clone(), cx),
             W_VIDEO_CODEC,
         ))
         .child(cell(
@@ -482,7 +521,7 @@ fn queue_row(
             W_AUDIO_CONTAINER,
         ))
         .child(cell(
-            audio_codec_menu(row_model.clone(), &item, access, cx),
+            audio_codec_menu(row_model.clone(), &item, access, editors.audio.clone(), cx),
             W_AUDIO_CODEC,
         ))
         .child(cell(
@@ -620,29 +659,63 @@ fn video_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
         .items()
         .iter()
         .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
-        .map(|item| item.video_codec());
+        .map(|item| VideoCodecPreset::from_video_priority(item.video_codec_priority()));
     let enabled = current.is_some();
     let menu_model = model.clone();
+    let settings_model = model.clone();
     bulk_header(
         "映像コーデック",
         W_VIDEO_CODEC,
         "video-codec-bulk",
         enabled,
-        move |mut menu, _, _| {
-            for codec in VideoCodec::ALL {
+        move |mut menu, _, cx| {
+            for preset in VideoCodecPreset::ALL {
                 let model = menu_model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(codec.label())
-                        .checked(current == Some(codec))
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.set_all_video_codec_for_site(site, codec);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(preset_menu_item(
+                    SharedString::from(site.label()),
+                    preset.label(),
+                    preset.description(),
+                    video_priority_label(&preset.priority()),
+                    current == Some(preset),
+                    move |cx| {
+                        let priority = preset.priority();
+                        let custom: Vec<usize> =
+                            priority.iter().map(|codec| codec.index()).collect();
+                        model.update(cx, |model, cx| {
+                            model.set_all_video_preset_for_site(
+                                site,
+                                preset.index(),
+                                priority,
+                                &custom,
+                            );
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
+            let custom: Vec<usize> = settings_model
+                .read(cx)
+                .settings()
+                .video_codec_custom_priority()
+                .to_vec();
+            let apply_model = menu_model.clone();
+            menu = menu.item(PopupMenuItem::new("設定のカスタム値を適用").on_click(
+                move |_, _, cx| {
+                    let priority =
+                        resolve_video_priority(VideoCodecPreset::Custom.index(), &custom);
+                    apply_model.update(cx, |model, cx| {
+                        model.set_all_video_preset_for_site(
+                            site,
+                            VideoCodecPreset::Custom.index(),
+                            priority,
+                            &custom,
+                        );
+                        cx.emit(QueueEvent::Changed);
+                        cx.notify();
+                    });
+                },
+            ));
             menu
         },
         cx,
@@ -666,17 +739,19 @@ fn audio_container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> An
         move |mut menu, _, _| {
             for container in Container::AUDIO {
                 let model = menu_model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(container.label())
-                        .checked(current == Some(container))
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.set_all_audio_container_for_site(site, container);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(described_menu_item(
+                    SharedString::from(site.label()),
+                    container.label(),
+                    container.description(),
+                    current == Some(container),
+                    move |cx| {
+                        model.update(cx, |model, cx| {
+                            model.set_all_audio_container_for_site(site, container);
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
             menu
         },
@@ -690,29 +765,63 @@ fn audio_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
         .items()
         .iter()
         .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
-        .map(|item| item.audio_codec());
+        .map(|item| AudioCodecPreset::from_audio_priority(item.audio_codec_priority()));
     let enabled = current.is_some();
     let menu_model = model.clone();
+    let settings_model = model.clone();
     bulk_header(
         "音声コーデック",
         W_AUDIO_CODEC,
         "audio-codec-bulk",
         enabled,
-        move |mut menu, _, _| {
-            for codec in AudioCodec::ALL {
+        move |mut menu, _, cx| {
+            for preset in AudioCodecPreset::ALL {
                 let model = menu_model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(codec.label())
-                        .checked(current == Some(codec))
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.set_all_audio_codec_for_site(site, codec);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(preset_menu_item(
+                    SharedString::from(site.label()),
+                    preset.label(),
+                    preset.description(),
+                    audio_priority_label(&preset.priority()),
+                    current == Some(preset),
+                    move |cx| {
+                        let priority = preset.priority();
+                        let custom: Vec<usize> =
+                            priority.iter().map(|codec| codec.index()).collect();
+                        model.update(cx, |model, cx| {
+                            model.set_all_audio_preset_for_site(
+                                site,
+                                preset.index(),
+                                priority,
+                                &custom,
+                            );
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
+            let custom: Vec<usize> = settings_model
+                .read(cx)
+                .settings()
+                .audio_codec_custom_priority()
+                .to_vec();
+            let apply_model = menu_model.clone();
+            menu = menu.item(PopupMenuItem::new("設定のカスタム値を適用").on_click(
+                move |_, _, cx| {
+                    let priority =
+                        resolve_audio_priority(AudioCodecPreset::Custom.index(), &custom);
+                    apply_model.update(cx, |model, cx| {
+                        model.set_all_audio_preset_for_site(
+                            site,
+                            AudioCodecPreset::Custom.index(),
+                            priority,
+                            &custom,
+                        );
+                        cx.emit(QueueEvent::Changed);
+                        cx.notify();
+                    });
+                },
+            ));
             menu
         },
         cx,
@@ -736,17 +845,19 @@ fn container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEleme
         move |mut menu, _, _| {
             for container in Container::VIDEO {
                 let model = menu_model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(container.label())
-                        .checked(current == Some(container))
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.set_all_container_for_site(site, container);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(described_menu_item(
+                    SharedString::from(site.label()),
+                    container.label(),
+                    container.description(),
+                    current == Some(container),
+                    move |cx| {
+                        model.update(cx, |model, cx| {
+                            model.set_all_container_for_site(site, container);
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
             menu
         },
@@ -795,6 +906,12 @@ fn destination_header(
         },
         cx,
     )
+}
+
+/// 1行のコーデック優先順位エディタ。
+struct RowCodecEditors {
+    video: Entity<CodecPriorityEditor>,
+    audio: Entity<CodecPriorityEditor>,
 }
 
 /// 行の設定を変更できるかどうか。
@@ -947,55 +1064,171 @@ fn quality_menu(
         .into_any_element()
 }
 
+/// プリセット項目を、ホバー時に説明を表示するメニュー項目として組み立てる。
+fn preset_menu_item<F>(
+    id_key: SharedString,
+    label: &'static str,
+    description: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    checked: bool,
+    on_click: F,
+) -> PopupMenuItem
+where
+    F: Fn(&mut App) + 'static,
+{
+    let description = description.into();
+    let detail = detail.into();
+    let id = SharedString::from(format!("codec-preset-{id_key}-{label}"));
+    PopupMenuItem::element(move |_, _| {
+        let description = description.clone();
+        let detail = detail.clone();
+        div()
+            .id(id.clone())
+            .w_full()
+            .tooltip(move |window, cx| {
+                let description = description.clone();
+                let detail = detail.clone();
+                gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                    v_flex()
+                        .gap_0()
+                        .child(div().text_xs().child(description.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(detail.clone()),
+                        )
+                })
+                .build(window, cx)
+            })
+            .child(label)
+    })
+    .checked(checked)
+    .on_click(move |_, _, cx| on_click(cx))
+}
+
+/// 説明をホバーで表示するメニュー項目。
+fn described_menu_item<F>(
+    id_key: SharedString,
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    checked: bool,
+    on_click: F,
+) -> PopupMenuItem
+where
+    F: Fn(&mut App) + 'static,
+{
+    let label = label.into();
+    let description = description.into();
+    let id = SharedString::from(format!("described-item-{id_key}-{label}"));
+    PopupMenuItem::element(move |_, _| {
+        let description = description.clone();
+        div()
+            .id(id.clone())
+            .w_full()
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(description.clone()).build(window, cx)
+            })
+            .child(label.clone())
+    })
+    .checked(checked)
+    .on_click(move |_, _, cx| on_click(cx))
+}
+
 fn video_codec_menu(
     model: Entity<QueueModel>,
     item: &QueueItem,
     access: SettingsAccess,
+    editor: Entity<CodecPriorityEditor>,
     cx: &App,
 ) -> AnyElement {
     let item_id = item.id();
-    let current = item.video_codec();
+    let preset = VideoCodecPreset::from_video_priority(item.video_codec_priority());
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(current.label(), cx);
+        return read_only_value(preset.label(), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
         "ダウンロード中は変更できません"
     } else {
-        "映像コーデックを変更"
+        "映像コーデックのプリセットを変更"
     };
     let accessibility = if disabled {
-        format!("映像コーデック: {}", current.label())
+        format!("映像コーデック: {}", preset.label())
     } else {
-        format!("映像コーデック: {}（変更）", current.label())
+        format!("映像コーデック: {}（変更）", preset.label())
     };
+    let menu_model = model.clone();
+    let editor_model = editor.clone();
 
-    Button::new(("video-codec", item_id))
-        .outline()
-        .small()
+    v_flex()
         .w_full()
-        .icon(IconName::ChevronDown)
-        .label(current.label())
-        .tooltip(tooltip)
-        .accessibility_label(accessibility)
-        .disabled(disabled)
-        .dropdown_menu(move |mut menu, _, _| {
-            for codec in VideoCodec::ALL {
-                let menu_model = model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(codec.label())
-                        .checked(codec == current)
-                        .on_click(move |_, _, cx| {
-                            menu_model.update(cx, |model, cx| {
-                                model.set_item_video_codec(item_id, codec);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            menu
+        .gap_0()
+        .child(
+            Button::new(("video-codec-preset", item_id))
+                .outline()
+                .small()
+                .w_full()
+                .icon(IconName::ChevronDown)
+                .label(preset.label())
+                .tooltip(tooltip)
+                .accessibility_label(accessibility)
+                .disabled(disabled)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for choice in VideoCodecPreset::ALL {
+                        let model = menu_model.clone();
+                        let editor = editor_model.clone();
+                        menu = menu.item(preset_menu_item(
+                            SharedString::from(item_id.to_string()),
+                            choice.label(),
+                            choice.description(),
+                            video_priority_label(&choice.priority()),
+                            choice == preset,
+                            move |cx| {
+                                let priority = choice.priority();
+                                let custom: Vec<usize> = if choice == VideoCodecPreset::Custom {
+                                    editor.read(cx).priority.clone()
+                                } else {
+                                    priority.iter().map(|codec| codec.index()).collect()
+                                };
+                                let priority = resolve_video_priority(choice.index(), &custom);
+                                editor.update(cx, |state, cx| {
+                                    state.priority = custom.clone();
+                                    cx.notify();
+                                });
+                                model.update(cx, |model, cx| {
+                                    model.set_item_video_preset(
+                                        item_id,
+                                        choice.index(),
+                                        priority,
+                                        &custom,
+                                    );
+                                    cx.emit(QueueEvent::Changed);
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                }),
+        )
+        .when(preset == VideoCodecPreset::Custom && !disabled, |this| {
+            let callback_model = model.clone();
+            let callback: CodecChangeCallback = Arc::new(move |list, cx| {
+                let priority = resolve_video_priority(VideoCodecPreset::Custom.index(), list);
+                callback_model.update(cx, |model, cx| {
+                    model.set_item_video_preset(
+                        item_id,
+                        VideoCodecPreset::Custom.index(),
+                        priority,
+                        list,
+                    );
+                    cx.emit(QueueEvent::Changed);
+                    cx.notify();
+                });
+            });
+            this.child(render_codec_editor_with(&editor, cx, Some(&callback)))
         })
         .into_any_element()
 }
@@ -1036,17 +1269,19 @@ fn audio_container_menu(
         .dropdown_menu(move |mut menu, _, _| {
             for container in Container::AUDIO {
                 let menu_model = model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(container.label())
-                        .checked(container == current)
-                        .on_click(move |_, _, cx| {
-                            menu_model.update(cx, |model, cx| {
-                                model.set_item_audio_container(item_id, container);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(described_menu_item(
+                    SharedString::from(item_id.to_string()),
+                    container.label(),
+                    container.description(),
+                    container == current,
+                    move |cx| {
+                        menu_model.update(cx, |model, cx| {
+                            model.set_item_audio_container(item_id, container);
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
             menu
         })
@@ -1057,51 +1292,96 @@ fn audio_codec_menu(
     model: Entity<QueueModel>,
     item: &QueueItem,
     access: SettingsAccess,
+    editor: Entity<CodecPriorityEditor>,
     cx: &App,
 ) -> AnyElement {
     let item_id = item.id();
-    let current = item.audio_codec();
+    let preset = AudioCodecPreset::from_audio_priority(item.audio_codec_priority());
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(current.label(), cx);
+        return read_only_value(preset.label(), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
         "ダウンロード中は変更できません"
     } else {
-        "音声コーデックを変更"
+        "音声コーデックのプリセットを変更"
     };
     let accessibility = if disabled {
-        format!("音声コーデック: {}", current.label())
+        format!("音声コーデック: {}", preset.label())
     } else {
-        format!("音声コーデック: {}（変更）", current.label())
+        format!("音声コーデック: {}（変更）", preset.label())
     };
+    let menu_model = model.clone();
+    let editor_model = editor.clone();
 
-    Button::new(("audio-codec", item_id))
-        .outline()
-        .small()
+    v_flex()
         .w_full()
-        .icon(IconName::ChevronDown)
-        .label(current.label())
-        .tooltip(tooltip)
-        .accessibility_label(accessibility)
-        .disabled(disabled)
-        .dropdown_menu(move |mut menu, _, _| {
-            for codec in AudioCodec::ALL {
-                let menu_model = model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(codec.label())
-                        .checked(codec == current)
-                        .on_click(move |_, _, cx| {
-                            menu_model.update(cx, |model, cx| {
-                                model.set_item_audio_codec(item_id, codec);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            menu
+        .gap_0()
+        .child(
+            Button::new(("audio-codec-preset", item_id))
+                .outline()
+                .small()
+                .w_full()
+                .icon(IconName::ChevronDown)
+                .label(preset.label())
+                .tooltip(tooltip)
+                .accessibility_label(accessibility)
+                .disabled(disabled)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for choice in AudioCodecPreset::ALL {
+                        let model = menu_model.clone();
+                        let editor = editor_model.clone();
+                        menu = menu.item(preset_menu_item(
+                            SharedString::from(item_id.to_string()),
+                            choice.label(),
+                            choice.description(),
+                            audio_priority_label(&choice.priority()),
+                            choice == preset,
+                            move |cx| {
+                                let priority = choice.priority();
+                                let custom: Vec<usize> = if choice == AudioCodecPreset::Custom {
+                                    editor.read(cx).priority.clone()
+                                } else {
+                                    priority.iter().map(|codec| codec.index()).collect()
+                                };
+                                let priority = resolve_audio_priority(choice.index(), &custom);
+                                editor.update(cx, |state, cx| {
+                                    state.priority = custom.clone();
+                                    cx.notify();
+                                });
+                                model.update(cx, |model, cx| {
+                                    model.set_item_audio_preset(
+                                        item_id,
+                                        choice.index(),
+                                        priority,
+                                        &custom,
+                                    );
+                                    cx.emit(QueueEvent::Changed);
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                }),
+        )
+        .when(preset == AudioCodecPreset::Custom && !disabled, |this| {
+            let callback_model = model.clone();
+            let callback: CodecChangeCallback = Arc::new(move |list, cx| {
+                let priority = resolve_audio_priority(AudioCodecPreset::Custom.index(), list);
+                callback_model.update(cx, |model, cx| {
+                    model.set_item_audio_preset(
+                        item_id,
+                        AudioCodecPreset::Custom.index(),
+                        priority,
+                        list,
+                    );
+                    cx.emit(QueueEvent::Changed);
+                    cx.notify();
+                });
+            });
+            this.child(render_codec_editor_with(&editor, cx, Some(&callback)))
         })
         .into_any_element()
 }
@@ -1143,17 +1423,19 @@ fn container_menu(
         .dropdown_menu(move |mut menu, _, _| {
             for container in Container::VIDEO {
                 let menu_model = model.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(container.label())
-                        .checked(container == current)
-                        .on_click(move |_, _, cx| {
-                            menu_model.update(cx, |model, cx| {
-                                model.set_item_container(item_id, container);
-                                cx.emit(QueueEvent::Changed);
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = menu.item(described_menu_item(
+                    SharedString::from(item_id.to_string()),
+                    container.label(),
+                    container.description(),
+                    container == current,
+                    move |cx| {
+                        menu_model.update(cx, |model, cx| {
+                            model.set_item_container(item_id, container);
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    },
+                ));
             }
             menu
         })

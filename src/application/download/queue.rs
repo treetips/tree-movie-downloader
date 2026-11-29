@@ -18,6 +18,30 @@ use crate::domain::download::{
 };
 
 const LOG_LIMIT: usize = 200;
+
+/// キュー項目へ映像コーデックのプリセットを反映する。
+/// スカラーのコーデックは優先順位の先頭に合わせる。
+fn apply_video_preset(
+    item: &mut QueueItem,
+    _preset_index: usize,
+    priority: [VideoCodec; 7],
+    _custom: &[usize],
+) {
+    item.video_codec = priority[0];
+    item.video_codec_priority = priority;
+}
+
+/// キュー項目へ音声コーデックのプリセットを反映する。
+fn apply_audio_preset(
+    item: &mut QueueItem,
+    _preset_index: usize,
+    priority: [AudioCodec; 7],
+    _custom: &[usize],
+) {
+    item.audio_codec = priority[0];
+    item.audio_codec_priority = priority;
+}
+
 /// キューの1項目。
 ///
 /// タイトル・サムネイルはyt-dlpの結果から取得し、URLを表示上のフォールバックとする。
@@ -644,14 +668,37 @@ impl Queue {
         }
     }
 
-    /// URLごとの映像コーデックを変更する。開始済みの項目は変更しない。
-    pub fn set_item_video_codec(&mut self, id: u64, video_codec: VideoCodec) {
+    /// URLごとの映像コーデックをプリセットで変更する。開始済みの項目は変更しない。
+    pub fn set_item_video_preset(
+        &mut self,
+        id: u64,
+        preset_index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
         if let Some(item) = self
             .items
             .iter_mut()
             .find(|item| item.id == id && item.status == ItemStatus::Queued)
         {
-            item.video_codec = video_codec;
+            apply_video_preset(item, preset_index, priority, custom);
+        }
+    }
+
+    /// URLごとの音声コーデックをプリセットで変更する。開始済みの項目は変更しない。
+    pub fn set_item_audio_preset(
+        &mut self,
+        id: u64,
+        preset_index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && item.status == ItemStatus::Queued)
+        {
+            apply_audio_preset(item, preset_index, priority, custom);
         }
     }
 
@@ -663,17 +710,6 @@ impl Queue {
             .find(|item| item.id == id && item.status == ItemStatus::Queued)
         {
             item.audio_container = audio_container;
-        }
-    }
-
-    /// URLごとの音声コーデックを変更する。開始済みの項目は変更しない。
-    pub fn set_item_audio_codec(&mut self, id: u64, audio_codec: AudioCodec) {
-        if let Some(item) = self
-            .items
-            .iter_mut()
-            .find(|item| item.id == id && item.status == ItemStatus::Queued)
-        {
-            item.audio_codec = audio_codec;
         }
     }
 
@@ -720,16 +756,6 @@ impl Queue {
         }
     }
 
-    pub fn set_all_video_codec_for_site(&mut self, site: Site, video_codec: VideoCodec) {
-        for item in self
-            .items
-            .iter_mut()
-            .filter(|item| item.site == site && item.status == ItemStatus::Queued)
-        {
-            item.video_codec = video_codec;
-        }
-    }
-
     pub fn set_all_audio_container_for_site(&mut self, site: Site, audio_container: Container) {
         for item in self
             .items
@@ -740,13 +766,37 @@ impl Queue {
         }
     }
 
-    pub fn set_all_audio_codec_for_site(&mut self, site: Site, audio_codec: AudioCodec) {
+    /// サイトの待機中項目へ映像コーデックのプリセットを一括適用する。
+    pub fn set_all_video_preset_for_site(
+        &mut self,
+        site: Site,
+        preset_index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
         for item in self
             .items
             .iter_mut()
             .filter(|item| item.site == site && item.status == ItemStatus::Queued)
         {
-            item.audio_codec = audio_codec;
+            apply_video_preset(item, preset_index, priority, custom);
+        }
+    }
+
+    /// サイトの待機中項目へ音声コーデックのプリセットを一括適用する。
+    pub fn set_all_audio_preset_for_site(
+        &mut self,
+        site: Site,
+        preset_index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| item.site == site && item.status == ItemStatus::Queued)
+        {
+            apply_audio_preset(item, preset_index, priority, custom);
         }
     }
 
@@ -1442,7 +1492,8 @@ mod tests {
     use super::*;
 
     use crate::domain::download::{
-        DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
+        AudioCodecPreset, DEFAULT_AUDIO, DEFAULT_AUDIO_CODEC, DEFAULT_AUDIO_CONTAINER,
+        DEFAULT_CONTAINER, DEFAULT_QUALITY, VideoCodecPreset,
     };
 
     fn default_downloads_dir() -> String {
@@ -2372,6 +2423,65 @@ mod tests {
                 .message()
                 .contains("ダウンロード済みのファイルがあるため")
         }));
+    }
+
+    #[test]
+    fn item_video_preset_updates_priority_and_scalar_codec() {
+        let mut model = Queue::new(default_downloads_dir());
+        model.add_urls_with(
+            "https://www.youtube.com/watch?v=preset-test",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            &default_downloads_dir(),
+        );
+        let id = model.items().first().unwrap().id();
+
+        let priority = VideoCodecPreset::Compression.priority();
+        let custom: Vec<usize> = priority.iter().map(|codec| codec.index()).collect();
+        model.set_item_video_preset(id, VideoCodecPreset::Compression.index(), priority, &custom);
+
+        let item = model.items().first().unwrap();
+        assert_eq!(item.video_codec(), priority[0]);
+        assert_eq!(item.video_codec_priority(), &priority);
+    }
+
+    #[test]
+    fn site_audio_preset_applies_to_queued_items_only() {
+        let mut model = Queue::new(default_downloads_dir());
+        model.add_urls_with(
+            "https://www.youtube.com/watch?v=preset-bulk",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            &default_downloads_dir(),
+        );
+        let id = model.items().first().unwrap().id();
+        model.set_running(true);
+        model.set_running(false);
+
+        let priority = AudioCodecPreset::HighQuality.priority();
+        let custom: Vec<usize> = priority.iter().map(|codec| codec.index()).collect();
+        model.set_all_audio_preset_for_site(
+            Site::YouTube,
+            AudioCodecPreset::HighQuality.index(),
+            priority,
+            &custom,
+        );
+
+        // 一時停止中は変更されない。
+        let item = model.items().iter().find(|item| item.id() == id).unwrap();
+        assert_eq!(item.audio_codec(), DEFAULT_AUDIO_CODEC);
     }
 
     #[test]
