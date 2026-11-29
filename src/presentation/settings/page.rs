@@ -822,10 +822,12 @@ impl SettingsPage {
         }
         let priority = decode_video_priority(list);
         self.settings.video_codec_index = priority[0].index();
+        let preset_index = self.settings.video_codec_preset_index;
+        let custom = self.settings.video_codec_custom_priority.clone();
         self.update_download_defaults(
             cx,
             |model| {
-                model.set_video_codec_priority(priority);
+                model.set_video_codec_preset(preset_index, priority, &custom);
             },
             QueueEvent::Changed,
         );
@@ -851,10 +853,12 @@ impl SettingsPage {
         }
         let priority = decode_audio_priority(list);
         self.settings.audio_codec_index = priority[0].index();
+        let preset_index = self.settings.audio_codec_preset_index;
+        let custom = self.settings.audio_codec_custom_priority.clone();
         self.update_download_defaults(
             cx,
             |model| {
-                model.set_audio_codec_priority(priority);
+                model.set_audio_codec_preset(preset_index, priority, &custom);
             },
             QueueEvent::Changed,
         );
@@ -885,10 +889,12 @@ impl SettingsPage {
         list.swap(index, target);
         let priority = decode_video_priority(list);
         self.settings.video_codec_index = priority[0].index();
+        let preset_index = self.settings.video_codec_preset_index;
+        let custom = self.settings.video_codec_custom_priority.clone();
         self.update_download_defaults(
             cx,
             |model| {
-                model.set_video_codec_priority(priority);
+                model.set_video_codec_preset(preset_index, priority, &custom);
             },
             QueueEvent::Changed,
         );
@@ -919,10 +925,12 @@ impl SettingsPage {
         list.swap(index, target);
         let priority = decode_audio_priority(list);
         self.settings.audio_codec_index = priority[0].index();
+        let preset_index = self.settings.audio_codec_preset_index;
+        let custom = self.settings.audio_codec_custom_priority.clone();
         self.update_download_defaults(
             cx,
             |model| {
-                model.set_audio_codec_priority(priority);
+                model.set_audio_codec_preset(preset_index, priority, &custom);
             },
             QueueEvent::Changed,
         );
@@ -1570,8 +1578,9 @@ impl Render for SettingsPage {
                                                                             let priority = preset.priority();
                                                                             this.settings.video_codec_index = priority[0].index();
                                                                             this.settings.video_codec_custom_priority = priority.iter().map(|c| c.index()).collect();
+                                                                            let custom = this.settings.video_codec_custom_priority.clone();
                                                                             this.update_download_defaults(cx, |model| {
-                                                                                model.set_video_codec_priority(priority);
+                                                                                model.set_video_codec_preset(preset.index(), priority, &custom);
                                                                             }, QueueEvent::Changed);
                                                                             this.save(window, cx);
                                                                         },
@@ -1643,8 +1652,9 @@ impl Render for SettingsPage {
                                                                             let priority = preset.priority();
                                                                             this.settings.audio_codec_index = priority[0].index();
                                                                             this.settings.audio_codec_custom_priority = priority.iter().map(|c| c.index()).collect();
+                                                                            let custom = this.settings.audio_codec_custom_priority.clone();
                                                                             this.update_download_defaults(cx, |model| {
-                                                                                model.set_audio_codec_priority(priority);
+                                                                                model.set_audio_codec_preset(preset.index(), priority, &custom);
                                                                             }, QueueEvent::Changed);
                                                                             this.save(window, cx);
                                                                         },

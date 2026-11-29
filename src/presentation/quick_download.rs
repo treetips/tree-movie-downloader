@@ -30,10 +30,11 @@ use crate::application::download::quick::{
 };
 use crate::application::download::quick_url::{QuickUrlError, validate_quick_url};
 use crate::application::files::FileLauncher;
+use crate::application::settings::{resolve_audio_priority, resolve_video_priority};
 use crate::domain::download::{
-    AudioCodec, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, ItemStatus, Quality, VideoCodec, compact_url, container_index,
-    resolve_container,
+    AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER,
+    DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset, compact_url,
+    container_index, resolve_container,
 };
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
@@ -138,8 +139,11 @@ impl QuickDownloadView {
         let settings_snapshot = *queue.read(cx).settings();
         let video_codec = cx.new(|cx| {
             SelectState::new(
-                VideoCodec::ALL.map(VideoCodec::label).to_vec(),
-                Some(IndexPath::new(settings_snapshot.video_codec().index())),
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(settings_snapshot.video_codec_preset_index())),
                 window,
                 cx,
             )
@@ -158,8 +162,11 @@ impl QuickDownloadView {
         });
         let audio_codec = cx.new(|cx| {
             SelectState::new(
-                AudioCodec::ALL.map(AudioCodec::label).to_vec(),
-                Some(IndexPath::new(settings_snapshot.audio_codec().index())),
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(settings_snapshot.audio_codec_preset_index())),
                 window,
                 cx,
             )
@@ -392,24 +399,30 @@ impl QuickDownloadView {
             .selected_index(cx)
             .and_then(|index| Container::VIDEO.get(index.row).copied())
             .unwrap_or(DEFAULT_CONTAINER);
-        let video_codec = self
+        let video_preset_index = self
             .video_codec
             .read(cx)
             .selected_index(cx)
-            .map(|index| VideoCodec::ALL[index.row])
-            .unwrap_or(settings.video_codec());
+            .map(|index| index.row)
+            .unwrap_or(0);
+        let video_priority =
+            resolve_video_priority(video_preset_index, settings.video_codec_custom_priority());
+        let video_codec = video_priority[0];
         let audio_container = self
             .audio_container
             .read(cx)
             .selected_index(cx)
             .and_then(|index| Container::AUDIO.get(index.row).copied())
             .unwrap_or(settings.audio_container());
-        let audio_codec = self
+        let audio_preset_index = self
             .audio_codec
             .read(cx)
             .selected_index(cx)
-            .map(|index| AudioCodec::ALL[index.row])
-            .unwrap_or(settings.audio_codec());
+            .map(|index| index.row)
+            .unwrap_or(0);
+        let audio_priority =
+            resolve_audio_priority(audio_preset_index, settings.audio_codec_custom_priority());
+        let audio_codec = audio_priority[0];
         let destination = self
             .destination
             .read(cx)
@@ -434,10 +447,10 @@ impl QuickDownloadView {
                     audio,
                     container,
                     video_codec,
-                    *settings.video_codec_priority(),
+                    video_priority,
                     audio_container,
                     audio_codec,
-                    *settings.audio_codec_priority(),
+                    audio_priority,
                     &destination,
                 )?,
             };

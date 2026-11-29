@@ -573,6 +573,16 @@ impl Queue {
         self.settings.set_video_codec_priority(priority);
     }
 
+    pub fn set_video_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
+        self.settings
+            .set_video_codec_preset(index, priority, custom);
+    }
+
     pub fn set_audio_container(&mut self, audio_container: Container) {
         self.settings.set_audio_container(audio_container);
     }
@@ -583,6 +593,16 @@ impl Queue {
 
     pub fn set_audio_codec_priority(&mut self, priority: [AudioCodec; 7]) {
         self.settings.set_audio_codec_priority(priority);
+    }
+
+    pub fn set_audio_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        self.settings
+            .set_audio_codec_preset(index, priority, custom);
     }
 
     pub fn set_retries(&mut self, retries: usize) {

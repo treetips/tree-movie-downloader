@@ -217,9 +217,13 @@ pub struct DownloadSettings {
     container: Container,
     video_codec: VideoCodec,
     video_codec_priority: [VideoCodec; 7],
+    video_codec_preset_index: usize,
+    video_codec_custom_priority: [usize; 7],
     audio_container: Container,
     audio_codec: AudioCodec,
     audio_codec_priority: [AudioCodec; 7],
+    audio_codec_preset_index: usize,
+    audio_codec_custom_priority: [usize; 7],
     retries: usize,
 }
 
@@ -231,9 +235,13 @@ impl Default for DownloadSettings {
             container: DEFAULT_CONTAINER,
             video_codec: DEFAULT_VIDEO_CODEC,
             video_codec_priority: DEFAULT_VIDEO_CODEC_PRIORITY,
+            video_codec_preset_index: 0,
+            video_codec_custom_priority: [0, 1, 2, 3, 4, 5, 6],
             audio_container: DEFAULT_AUDIO_CONTAINER,
             audio_codec: DEFAULT_AUDIO_CODEC,
             audio_codec_priority: DEFAULT_AUDIO_CODEC_PRIORITY,
+            audio_codec_preset_index: 0,
+            audio_codec_custom_priority: [0, 1, 2, 3, 4, 5, 6],
             retries: 3,
         }
     }
@@ -281,6 +289,32 @@ impl DownloadSettings {
         self.video_codec = priority[0];
     }
 
+    pub fn video_codec_preset_index(&self) -> usize {
+        self.video_codec_preset_index
+    }
+
+    pub fn set_video_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [VideoCodec; 7],
+        custom: &[usize],
+    ) {
+        self.video_codec_preset_index = index;
+        self.video_codec_priority = priority;
+        self.video_codec = priority[0];
+        for (slot, value) in self
+            .video_codec_custom_priority
+            .iter_mut()
+            .zip(custom.iter())
+        {
+            *slot = *value;
+        }
+    }
+
+    pub fn video_codec_custom_priority(&self) -> &[usize; 7] {
+        &self.video_codec_custom_priority
+    }
+
     pub fn audio_container(&self) -> Container {
         self.audio_container
     }
@@ -304,6 +338,32 @@ impl DownloadSettings {
     pub fn set_audio_codec_priority(&mut self, priority: [AudioCodec; 7]) {
         self.audio_codec_priority = priority;
         self.audio_codec = priority[0];
+    }
+
+    pub fn audio_codec_preset_index(&self) -> usize {
+        self.audio_codec_preset_index
+    }
+
+    pub fn set_audio_codec_preset(
+        &mut self,
+        index: usize,
+        priority: [AudioCodec; 7],
+        custom: &[usize],
+    ) {
+        self.audio_codec_preset_index = index;
+        self.audio_codec_priority = priority;
+        self.audio_codec = priority[0];
+        for (slot, value) in self
+            .audio_codec_custom_priority
+            .iter_mut()
+            .zip(custom.iter())
+        {
+            *slot = *value;
+        }
+    }
+
+    pub fn audio_codec_custom_priority(&self) -> &[usize; 7] {
+        &self.audio_codec_custom_priority
     }
 
     pub fn retries(&self) -> usize {

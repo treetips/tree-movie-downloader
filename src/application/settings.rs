@@ -69,6 +69,11 @@ pub fn apply_download_settings(queue: &mut Queue, settings: &AppSettings) {
         video_preset.priority()
     };
     queue.set_video_codec_priority(video_priority);
+    queue.set_video_codec_preset(
+        settings.video_codec_preset_index,
+        video_priority,
+        &settings.video_codec_custom_priority,
+    );
     queue.set_audio_container(Container::from_index(settings.audio_container_index));
     queue.set_audio_codec(AudioCodec::from_index(settings.audio_codec_index));
     let audio_preset = AudioCodecPreset::from_index(settings.audio_codec_preset_index);
@@ -78,7 +83,32 @@ pub fn apply_download_settings(queue: &mut Queue, settings: &AppSettings) {
         audio_preset.priority()
     };
     queue.set_audio_codec_priority(audio_priority);
+    queue.set_audio_codec_preset(
+        settings.audio_codec_preset_index,
+        audio_priority,
+        &settings.audio_codec_custom_priority,
+    );
     queue.set_retries(settings.retries);
+}
+
+/// プリセット番号とカスタム配列から映像コーデック優先順位を解決する。
+pub fn resolve_video_priority(preset_index: usize, custom: &[usize]) -> [VideoCodec; 7] {
+    let preset = VideoCodecPreset::from_index(preset_index);
+    if preset == VideoCodecPreset::Custom {
+        decode_video_priority(custom)
+    } else {
+        preset.priority()
+    }
+}
+
+/// プリセット番号とカスタム配列から音声コーデック優先順位を解決する。
+pub fn resolve_audio_priority(preset_index: usize, custom: &[usize]) -> [AudioCodec; 7] {
+    let preset = AudioCodecPreset::from_index(preset_index);
+    if preset == AudioCodecPreset::Custom {
+        decode_audio_priority(custom)
+    } else {
+        preset.priority()
+    }
 }
 
 pub(crate) fn decode_video_priority(indices: &[usize]) -> [VideoCodec; 7] {

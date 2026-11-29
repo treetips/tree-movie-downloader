@@ -29,14 +29,15 @@ use gpui_kit::*;
 use crate::application::files::FileLauncher;
 use crate::application::services::AppServices;
 use crate::application::settings::{
-    StagedSettings, apply_download_settings, normalize_destinations,
+    StagedSettings, apply_download_settings, normalize_destinations, resolve_audio_priority,
+    resolve_video_priority,
 };
 use crate::application::tools::{DENO, FFMPEG, YT_DLP};
 use crate::application::wallpaper::WallpaperDecoder;
 use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
 use crate::domain::download::{
-    AudioCodec, Container, DEFAULT_AUDIO_CODEC, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, DEFAULT_VIDEO_CODEC, Quality, VideoCodec, container_index,
+    AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
+    Quality, VideoCodecPreset, container_index,
 };
 use crate::domain::settings::WallpaperSource;
 use crate::presentation::app_view_model::{AppViewModel, Page};
@@ -174,10 +175,11 @@ impl AppView {
         });
         let add_video_codec = cx.new(|cx| {
             SelectState::new(
-                VideoCodec::ALL.map(VideoCodec::label).to_vec(),
-                Some(IndexPath::new(
-                    VideoCodec::from_index(queue.read(cx).settings().video_codec().index()).index(),
-                )),
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(0)),
                 window,
                 cx,
             )
@@ -196,10 +198,11 @@ impl AppView {
         });
         let add_audio_codec = cx.new(|cx| {
             SelectState::new(
-                AudioCodec::ALL.map(AudioCodec::label).to_vec(),
-                Some(IndexPath::new(
-                    queue.read(cx).settings().audio_codec().index(),
-                )),
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                Some(IndexPath::new(0)),
                 window,
                 cx,
             )
@@ -384,6 +387,7 @@ impl AppView {
         });
         self.settings_data = Some(data);
         self.settings_ready = true;
+        self.sync_add_container(DEFAULT_QUALITY, true, window, cx);
         self.restart_wallpaper_shuffle(cx);
         cx.notify();
     }
@@ -833,21 +837,41 @@ impl AppView {
                                         .selected_index(cx)
                                         .and_then(|index| Container::VIDEO.get(index.row).copied())
                                         .unwrap_or(DEFAULT_CONTAINER);
-                                    let video_codec = confirm_video_codec
+                                    let video_priority_index = confirm_video_codec
                                         .read(cx)
                                         .selected_index(cx)
-                                        .map(|index| VideoCodec::ALL[index.row])
-                                        .unwrap_or(DEFAULT_VIDEO_CODEC);
+                                        .map(|index| index.row)
+                                        .unwrap_or(0);
+                                    let video_priority = resolve_video_priority(
+                                        video_priority_index,
+                                        &confirm_view
+                                            .read(cx)
+                                            .settings_data
+                                            .as_ref()
+                                            .map(|data| data.settings.video_codec_custom_priority.clone())
+                                            .unwrap_or_default(),
+                                    );
+                                    let video_codec = video_priority[0];
                                     let audio_container = confirm_audio_container
                                         .read(cx)
                                         .selected_index(cx)
                                         .and_then(|index| Container::AUDIO.get(index.row).copied())
                                         .unwrap_or(DEFAULT_AUDIO_CONTAINER);
-                                    let audio_codec = confirm_audio_codec
+                                    let audio_priority_index = confirm_audio_codec
                                         .read(cx)
                                         .selected_index(cx)
-                                        .map(|index| AudioCodec::ALL[index.row])
-                                        .unwrap_or(DEFAULT_AUDIO_CODEC);
+                                        .map(|index| index.row)
+                                        .unwrap_or(0);
+                                    let audio_priority = resolve_audio_priority(
+                                        audio_priority_index,
+                                        &confirm_view
+                                            .read(cx)
+                                            .settings_data
+                                            .as_ref()
+                                            .map(|data| data.settings.audio_codec_custom_priority.clone())
+                                            .unwrap_or_default(),
+                                    );
+                                    let audio_codec = audio_priority[0];
                                     let destination = confirm_destination
                                         .read(cx)
                                         .selected_index(cx)
@@ -866,20 +890,10 @@ impl AppView {
                                             audio,
                                             video_container,
                                             video_codec,
-                                            *confirm_view
-                                                .read(cx)
-                                                .queue
-                                                .read(cx)
-                                                .settings()
-                                                .video_codec_priority(),
+                                            video_priority,
                                             audio_container,
                                             audio_codec,
-                                            *confirm_view
-                                                .read(cx)
-                                                .queue
-                                                .read(cx)
-                                                .settings()
-                                                .audio_codec_priority(),
+                                            audio_priority,
                                             &destination,
                                         );
                                         if added > 0 {
@@ -933,9 +947,21 @@ impl AppView {
             state.set_selected_index(Some(IndexPath::new(selected)), window, cx);
         });
         self.add_video_codec.update(cx, |state, cx| {
-            state.set_items(VideoCodec::ALL.map(VideoCodec::label).to_vec(), window, cx);
+            state.set_items(
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                window,
+                cx,
+            );
             state.set_selected_index(
-                Some(IndexPath::new(settings.video_codec().index())),
+                Some(IndexPath::new(
+                    self.settings_data
+                        .as_ref()
+                        .map(|data| data.settings.video_codec_preset_index)
+                        .unwrap_or(0),
+                )),
                 window,
                 cx,
             );
@@ -953,9 +979,21 @@ impl AppView {
             );
         });
         self.add_audio_codec.update(cx, |state, cx| {
-            state.set_items(AudioCodec::ALL.map(AudioCodec::label).to_vec(), window, cx);
+            state.set_items(
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| preset.label())
+                    .collect(),
+                window,
+                cx,
+            );
             state.set_selected_index(
-                Some(IndexPath::new(settings.audio_codec().index())),
+                Some(IndexPath::new(
+                    self.settings_data
+                        .as_ref()
+                        .map(|data| data.settings.audio_codec_preset_index)
+                        .unwrap_or(0),
+                )),
                 window,
                 cx,
             );
