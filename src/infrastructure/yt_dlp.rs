@@ -19,7 +19,7 @@ use crate::application::download::engine::{
 };
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
-use crate::domain::download::{AudioQuality, Container, Quality, compact_url};
+use crate::domain::download::{AudioQuality, Container, Quality, compact_url, yt_dlp_url};
 use crate::infrastructure::file_actions::expand_path;
 use crate::infrastructure::tools::{ToolPaths, is_executable_file};
 
@@ -401,6 +401,7 @@ fn run_once(
     let converted = convert_template(&task.filename_template);
     let output = destination.join(converted).display().to_string();
     let format = format_spec(task);
+    let download_url = yt_dlp_url(&task.url);
 
     let mut command = Command::new(yt_dlp);
     // 同梱の ffmpeg を使い、PATH 上の別バージョンへ依存しないようにする。
@@ -438,7 +439,7 @@ fn run_once(
         .arg(format)
         .arg("-o")
         .arg(output)
-        .arg(task.url.as_str())
+        .arg(download_url.as_str())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -723,6 +724,7 @@ fn fetch_video_metadata(
     if single_video_only(task) {
         command.arg("--no-playlist");
     }
+    let probe_url = yt_dlp_url(&task.url);
 
     configure_process_group(&mut command);
     let child = command
@@ -740,7 +742,7 @@ fn fetch_video_metadata(
         .arg("")
         .arg("--print")
         .arg("video:%(.{id,title,thumbnail})j")
-        .arg(task.url.as_str())
+        .arg(probe_url.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1513,6 +1515,21 @@ mod tests {
         assert_eq!(
             args(&command),
             vec!["--js-runtimes", "deno:/managed tools/deno"]
+        );
+    }
+
+    #[test]
+    fn yt_dlp_receives_a_normalized_bilibili_url() {
+        let mut task = task();
+        task.url = "https://www.bilibili.com/ja/video/BV1xx411c7mD?spm_id_from=333.1007".into();
+        assert_eq!(
+            yt_dlp_url(&task.url),
+            "https://www.bilibili.com/video/BV1xx411c7mD"
+        );
+        // 表示・ログ用の URL は元の値を保持する。
+        assert_eq!(
+            compact_url(&task.url),
+            "bilibili.com/ja/video/BV1xx411c7mD?spm_id_from=333.1007"
         );
     }
 
