@@ -817,16 +817,15 @@ impl QuickDownloadView {
                                             .unwrap_or(0)
                                             == VideoCodecPreset::Custom.index()
                                         {
-                                            px(190.)
+                                            px(260.)
                                         } else {
-                                            px(32.)
+                                            px(100.)
                                         })
                                         .gap_3()
                                         .child(
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コンテナ"))
                                                 .child(
@@ -839,7 +838,6 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .h_full()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::VIDEO[
@@ -857,7 +855,6 @@ impl QuickDownloadView {
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コーデック"))
                                                 .child(
@@ -870,7 +867,6 @@ impl QuickDownloadView {
                                                 .child(
                                                     v_flex()
                                                         .text_xs()
-                                                        .h_full()
                                                         .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child({
@@ -922,16 +918,15 @@ impl QuickDownloadView {
                                             .unwrap_or(0)
                                             == AudioCodecPreset::Custom.index()
                                         {
-                                            px(190.)
+                                            px(260.)
                                         } else {
-                                            px(32.)
+                                            px(100.)
                                         })
                                         .gap_3()
                                         .child(
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コンテナ"))
                                                 .child(
@@ -944,7 +939,6 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .h_full()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::AUDIO[
@@ -962,7 +956,6 @@ impl QuickDownloadView {
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コーデック"))
                                                 .child(
@@ -975,7 +968,6 @@ impl QuickDownloadView {
                                                 .child(
                                                     v_flex()
                                                         .text_xs()
-                                                        .h_full()
                                                         .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child({
