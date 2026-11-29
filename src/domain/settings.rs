@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sys_locale::get_locale;
 
-use crate::domain::download::{DEFAULT_AUDIO, DEFAULT_CONTAINER, DEFAULT_QUALITY};
+use crate::domain::download::{
+    DEFAULT_AUDIO, DEFAULT_AUDIO_CODEC, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
+    DEFAULT_QUALITY, DEFAULT_VIDEO_CODEC,
+};
 
 /// ダウンロードファイル名の初期テンプレート。
 pub const DEFAULT_FILENAME_TEMPLATE: &str = "${uploadDate}_${title} [${duration}][${width}x${height} ${vcodec} ${fps} ${acodec} ${abr}][${id}].${ext}";
@@ -281,6 +284,18 @@ fn default_container_index() -> usize {
     DEFAULT_CONTAINER.index()
 }
 
+fn default_video_codec_index() -> usize {
+    DEFAULT_VIDEO_CODEC.index()
+}
+
+fn default_audio_container_index() -> usize {
+    DEFAULT_AUDIO_CONTAINER.index()
+}
+
+fn default_audio_codec_index() -> usize {
+    DEFAULT_AUDIO_CODEC.index()
+}
+
 /// 設定ファイル。存在しない、または壊れている場合は既定値を使う。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -308,6 +323,12 @@ pub struct AppSettings {
     pub audio_index: usize,
     #[serde(default = "default_container_index")]
     pub container_index: usize,
+    #[serde(default = "default_video_codec_index")]
+    pub video_codec_index: usize,
+    #[serde(default = "default_audio_container_index")]
+    pub audio_container_index: usize,
+    #[serde(default = "default_audio_codec_index")]
+    pub audio_codec_index: usize,
     pub retries: usize,
     pub cookies_from_browser: CookieBrowser,
 }
@@ -334,6 +355,9 @@ impl Default for AppSettings {
             quality_index: default_quality_index(),
             audio_index: default_audio_index(),
             container_index: default_container_index(),
+            video_codec_index: default_video_codec_index(),
+            audio_container_index: default_audio_container_index(),
+            audio_codec_index: default_audio_codec_index(),
             retries: 3,
             cookies_from_browser: CookieBrowser::None,
         }

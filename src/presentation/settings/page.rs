@@ -49,8 +49,8 @@ const FILENAME_VARIABLES: [(&str, &str); 11] = [
     ("ext", "ファイル拡張子"),
 ];
 use crate::domain::download::{
-    AudioQuality, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY, DownloadSettings, Quality,
-    RETRY_CHOICES, RETRY_LABELS,
+    AudioCodec, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY, DownloadSettings, Quality,
+    RETRY_CHOICES, RETRY_LABELS, VideoCodec,
 };
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_layer};
@@ -1387,54 +1387,20 @@ impl Render for SettingsPage {
                                                             )),
                                                     ))
                                                     .child(download_default_row(
-                                                        "音質",
-                                                        RadioGroup::horizontal("audio")
-                                                            .children(AudioQuality::ALL.map(|audio| {
+                                                        "映像コンテナ",
+                                                        RadioGroup::horizontal("video_container")
+                                                            .children(Container::VIDEO.map(|container| {
+                                                                let strength = match container {
+                                                                    Container::Mp4 => MP4_STRENGTH,
+                                                                    Container::Mkv => MKV_STRENGTH,
+                                                                    Container::Webm => WEBM_STRENGTH,
+                                                                    _ => WEBM_STRENGTH,
+                                                                };
                                                                 download_default_radio(
-                                                                    audio.label(),
-                                                                    None,
+                                                                    container.label(),
+                                                                    Some(strength),
                                                                 )
                                                             }))
-                                                            .selected_index(Some(
-                                                                settings.audio().index(),
-                                                            ))
-                                                            .on_change(cx.listener(
-                                                                |this, index, window, cx| {
-                                                                    let audio =
-                                                                        AudioQuality::from_index(*index);
-                                                                    this.settings.audio_index = audio.index();
-                                                                    this.update_download_defaults(
-                                                                        cx,
-                                                                        |model| {
-                                                                            model.set_audio(audio);
-                                                                        },
-                                                                         QueueEvent::AudioDefaultChanged(audio),
-                                                                    );
-                                                                    this.save(window, cx);
-                                                                },
-                                                            )),
-                                                    ))
-                                                    .child(download_default_row(
-                                                        "コンテナ",
-                                                        RadioGroup::horizontal("container")
-                                                            .disabled(
-                                                                settings.quality()
-                                                                    == Quality::AudioOnly,
-                                                            )
-                                                            .children(Container::VIDEO.map(
-                                                                |container| {
-                                                                    let strength = match container {
-                                                                        Container::Mp4 => MP4_STRENGTH,
-                                                                        Container::Mkv => MKV_STRENGTH,
-                                                                        Container::Webm => WEBM_STRENGTH,
-                                                                        _ => WEBM_STRENGTH,
-                                                                    };
-                                                                    download_default_radio(
-                                                                        container.label(),
-                                                                        Some(strength),
-                                                                    )
-                                                                },
-                                                            ))
                                                             .selected_index(Some(
                                                                 Container::VIDEO
                                                                     .iter()
@@ -1454,7 +1420,102 @@ impl Render for SettingsPage {
                                                                         |model| {
                                                                             model.set_container(container);
                                                                         },
-                                                                         QueueEvent::ContainerDefaultChanged(container),
+                                                                        QueueEvent::ContainerDefaultChanged(container),
+                                                                    );
+                                                                    this.save(window, cx);
+                                                                },
+                                                            )),
+                                                    ))
+                                                    .child(download_default_row(
+                                                        "映像コーデック",
+                                                        RadioGroup::horizontal("video_codec")
+                                                            .children(VideoCodec::ALL.map(|codec| {
+                                                                download_default_radio(codec.label(), None)
+                                                            }))
+                                                            .selected_index(Some(
+                                                                VideoCodec::from_index(
+                                                                    self.settings.video_codec_index,
+                                                                )
+                                                                .index(),
+                                                            ))
+                                                            .on_change(cx.listener(
+                                                                |this, index, window, cx| {
+                                                                    let codec: VideoCodec =
+                                                                        VideoCodec::ALL[*index];
+                                                                    this.settings.video_codec_index =
+                                                                        codec.index();
+                                                                    this.update_download_defaults(
+                                                                        cx,
+                                                                        |model| {
+                                                                            model.set_video_codec(codec);
+                                                                        },
+                                                                        QueueEvent::Changed,
+                                                                    );
+                                                                    this.save(window, cx);
+                                                                },
+                                                            )),
+                                                    ))
+                                                    .child(download_default_row(
+                                                        "音声コンテナ",
+                                                        RadioGroup::horizontal("audio_container")
+                                                            .children(Container::AUDIO.map(|container| {
+                                                                download_default_radio(
+                                                                    container.label(),
+                                                                    None,
+                                                                )
+                                                            }))
+                                                            .selected_index(Some(
+                                                                Container::AUDIO
+                                                                    .iter()
+                                                                    .position(|container| {
+                                                                        *container
+                                                                            == settings.audio_container()
+                                                                    })
+                                                                    .unwrap_or(0),
+                                                            ))
+                                                            .on_change(cx.listener(
+                                                                |this, index, window, cx| {
+                                                                    let container: Container =
+                                                                        Container::AUDIO[*index];
+                                                                    this.settings.audio_container_index =
+                                                                        container.index();
+                                                                    this.update_download_defaults(
+                                                                        cx,
+                                                                        |model| {
+                                                                            model.set_audio_container(
+                                                                                container,
+                                                                            );
+                                                                        },
+                                                                        QueueEvent::AudioContainerDefaultChanged(container),
+                                                                    );
+                                                                    this.save(window, cx);
+                                                                },
+                                                            )),
+                                                    ))
+                                                    .child(download_default_row(
+                                                        "音声コーデック",
+                                                        RadioGroup::horizontal("audio_codec")
+                                                            .children(AudioCodec::ALL.map(|codec| {
+                                                                download_default_radio(codec.label(), None)
+                                                            }))
+                                                            .selected_index(Some(
+                                                                AudioCodec::from_index(
+                                                                    self.settings.audio_codec_index,
+                                                                )
+                                                                .index(),
+                                                            ))
+                                                            .on_change(cx.listener(
+                                                                |this, index, window, cx| {
+                                                                    let codec: AudioCodec =
+                                                                        AudioCodec::ALL[*index];
+                                                                    this.settings.audio_codec_index =
+                                                                        codec.index();
+                                                                    this.update_download_defaults(
+                                                                        cx,
+                                                                        |model| {
+                                                                            model.set_audio_codec(codec);
+                                                                        },
+                                                                        QueueEvent::AudioCodecDefaultChanged(codec),
                                                                     );
                                                                     this.save(window, cx);
                                                                 },

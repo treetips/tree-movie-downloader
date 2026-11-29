@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
-use crate::domain::download::{AudioQuality, Container, Quality};
+use crate::domain::download::{AudioCodec, AudioQuality, Container, Quality, VideoCodec};
 
 #[derive(Clone)]
 pub(crate) struct ActiveDownload {
@@ -20,6 +20,9 @@ pub(crate) struct DownloadTask {
     pub(crate) quality: Quality,
     pub(crate) audio: AudioQuality,
     pub(crate) container: Container,
+    pub(crate) video_codec: VideoCodec,
+    pub(crate) audio_container: Container,
+    pub(crate) audio_codec: AudioCodec,
     pub(crate) destination: String,
     pub(crate) filename_template: String,
     pub(crate) cookies_from_browser: Option<String>,

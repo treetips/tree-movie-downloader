@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::application::download::queue::QueueItem;
 use crate::application::files::FileLauncher;
 use crate::domain::download::{
-    AudioQuality, Container, DEFAULT_QUALITY, ItemStatus, Quality, Site, compact_url, display_url,
+    AudioCodec, Container, ItemStatus, Quality, Site, VideoCodec, compact_url, display_url,
 };
 use crate::presentation::download::activity_log::{logs_as_text, render_site_logs};
 use crate::presentation::download::download_manager::DownloadManager;
@@ -30,8 +30,10 @@ use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 const W_STATUS: f32 = 72.;
 const W_URL: f32 = 240.;
 const W_QUALITY: f32 = 92.;
-const W_AUDIO: f32 = 88.;
 const W_CONTAINER: f32 = 92.;
+const W_VIDEO_CODEC: f32 = 96.;
+const W_AUDIO_CONTAINER: f32 = 96.;
+const W_AUDIO_CODEC: f32 = 96.;
 const W_DESTINATION: f32 = 132.;
 const W_PROGRESS: f32 = 88.;
 /// 「444.9 KB」と「/ 444.9 KB」を2行で折り返さずに表示できる幅。
@@ -40,8 +42,10 @@ const W_ACTIONS: f32 = 212.;
 const TABLE_WIDTH: f32 = W_STATUS
     + W_URL
     + W_QUALITY
-    + W_AUDIO
     + W_CONTAINER
+    + W_VIDEO_CODEC
+    + W_AUDIO_CONTAINER
+    + W_AUDIO_CODEC
     + W_DESTINATION
     + W_PROGRESS
     + W_SIZE
@@ -251,8 +255,10 @@ fn site_section(
             header_cell("状態", W_STATUS, cx),
             flexible_header("URL", W_URL, cx),
             quality_header(model.clone(), site, cx),
-            audio_header(model.clone(), site, cx),
             container_header(model.clone(), site, cx),
+            video_codec_header(model.clone(), site, cx),
+            audio_container_header(model.clone(), site, cx),
+            audio_codec_header(model.clone(), site, cx),
             destination_header(model.clone(), site, destinations, cx),
             header_cell("進捗", W_PROGRESS, cx),
             header_cell("サイズ", W_SIZE, cx),
@@ -464,12 +470,20 @@ fn queue_row(
             W_QUALITY,
         ))
         .child(cell(
-            audio_menu(row_model.clone(), &item, access, cx),
-            W_AUDIO,
-        ))
-        .child(cell(
             container_menu(row_model.clone(), &item, access, cx),
             W_CONTAINER,
+        ))
+        .child(cell(
+            video_codec_menu(row_model.clone(), &item, access, cx),
+            W_VIDEO_CODEC,
+        ))
+        .child(cell(
+            audio_container_menu(row_model.clone(), &item, access, cx),
+            W_AUDIO_CONTAINER,
+        ))
+        .child(cell(
+            audio_codec_menu(row_model.clone(), &item, access, cx),
+            W_AUDIO_CODEC,
         ))
         .child(cell(
             destination_menu(row_model.clone(), &item, destinations, access, cx),
@@ -600,29 +614,99 @@ fn quality_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement
     )
 }
 
-fn audio_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
+fn video_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
     let current = model
         .read(cx)
         .items()
         .iter()
         .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
-        .map(|item| item.audio());
+        .map(|item| item.video_codec());
     let enabled = current.is_some();
     let menu_model = model.clone();
     bulk_header(
-        "音質",
-        W_AUDIO,
-        "audio-bulk",
+        "映像コーデック",
+        W_VIDEO_CODEC,
+        "video-codec-bulk",
         enabled,
         move |mut menu, _, _| {
-            for audio in AudioQuality::ALL {
+            for codec in VideoCodec::ALL {
                 let model = menu_model.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(audio.label())
-                        .checked(current == Some(audio))
+                    PopupMenuItem::new(codec.label())
+                        .checked(current == Some(codec))
                         .on_click(move |_, _, cx| {
                             model.update(cx, |model, cx| {
-                                model.set_all_audio_for_site(site, audio);
+                                model.set_all_video_codec_for_site(site, codec);
+                                cx.emit(QueueEvent::Changed);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        },
+        cx,
+    )
+}
+
+fn audio_container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
+    let current = model
+        .read(cx)
+        .items()
+        .iter()
+        .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
+        .map(|item| item.audio_container());
+    let enabled = current.is_some();
+    let menu_model = model.clone();
+    bulk_header(
+        "音声コンテナ",
+        W_AUDIO_CONTAINER,
+        "audio-container-bulk",
+        enabled,
+        move |mut menu, _, _| {
+            for container in Container::AUDIO {
+                let model = menu_model.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(container.label())
+                        .checked(current == Some(container))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.set_all_audio_container_for_site(site, container);
+                                cx.emit(QueueEvent::Changed);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        },
+        cx,
+    )
+}
+
+fn audio_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
+    let current = model
+        .read(cx)
+        .items()
+        .iter()
+        .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
+        .map(|item| item.audio_codec());
+    let enabled = current.is_some();
+    let menu_model = model.clone();
+    bulk_header(
+        "音声コーデック",
+        W_AUDIO_CODEC,
+        "audio-codec-bulk",
+        enabled,
+        move |mut menu, _, _| {
+            for codec in AudioCodec::ALL {
+                let model = menu_model.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(codec.label())
+                        .checked(current == Some(codec))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.set_all_audio_codec_for_site(site, codec);
                                 cx.emit(QueueEvent::Changed);
                                 cx.notify();
                             });
@@ -636,23 +720,21 @@ fn audio_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
 }
 
 fn container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement {
-    let (current, quality) = model
+    let current = model
         .read(cx)
         .items()
         .iter()
         .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
-        .map(|item| (Some(item.container()), item.quality()))
-        .unwrap_or((None, DEFAULT_QUALITY));
+        .map(|item| item.container());
     let enabled = current.is_some();
     let menu_model = model.clone();
     bulk_header(
-        "コンテナ",
+        "映像コンテナ",
         W_CONTAINER,
         "container-bulk",
         enabled,
         move |mut menu, _, _| {
-            for container in Container::options_for(quality) {
-                let container = *container;
+            for container in Container::VIDEO {
                 let model = menu_model.clone();
                 menu = menu.item(
                     PopupMenuItem::new(container.label())
@@ -865,48 +947,154 @@ fn quality_menu(
         .into_any_element()
 }
 
-fn audio_menu(
+fn video_codec_menu(
     model: Entity<QueueModel>,
     item: &QueueItem,
     access: SettingsAccess,
     cx: &App,
 ) -> AnyElement {
     let item_id = item.id();
-    let current = item.audio();
+    let current = item.video_codec();
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(current.short(), cx);
+        return read_only_value(current.label(), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
         "ダウンロード中は変更できません"
     } else {
-        "音質を変更"
+        "映像コーデックを変更"
     };
     let accessibility = if disabled {
-        format!("音質: {}", current.label())
+        format!("映像コーデック: {}", current.label())
     } else {
-        format!("音質: {}（変更）", current.label())
+        format!("映像コーデック: {}（変更）", current.label())
     };
 
-    Button::new(("audio", item_id))
+    Button::new(("video-codec", item_id))
         .outline()
         .small()
         .w_full()
         .icon(IconName::ChevronDown)
-        .label(current.short())
+        .label(current.label())
         .tooltip(tooltip)
         .accessibility_label(accessibility)
         .disabled(disabled)
         .dropdown_menu(move |mut menu, _, _| {
-            for audio in AudioQuality::ALL {
+            for codec in VideoCodec::ALL {
                 let menu_model = model.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(audio.label())
-                        .checked(audio == current)
+                    PopupMenuItem::new(codec.label())
+                        .checked(codec == current)
                         .on_click(move |_, _, cx| {
                             menu_model.update(cx, |model, cx| {
-                                model.set_item_audio(item_id, audio);
+                                model.set_item_video_codec(item_id, codec);
+                                cx.emit(QueueEvent::Changed);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+fn audio_container_menu(
+    model: Entity<QueueModel>,
+    item: &QueueItem,
+    access: SettingsAccess,
+    cx: &App,
+) -> AnyElement {
+    let item_id = item.id();
+    let current = item.audio_container();
+    if access == SettingsAccess::ReadOnly {
+        return read_only_value(current.label(), cx);
+    }
+
+    let disabled = access == SettingsAccess::Disabled;
+    let tooltip = if disabled {
+        "ダウンロード中は変更できません"
+    } else {
+        "音声コンテナを変更"
+    };
+    let accessibility = if disabled {
+        format!("音声コンテナ: {}", current.label())
+    } else {
+        format!("音声コンテナ: {}（変更）", current.label())
+    };
+
+    Button::new(("audio-container", item_id))
+        .outline()
+        .small()
+        .w_full()
+        .icon(IconName::ChevronDown)
+        .label(current.label())
+        .tooltip(tooltip)
+        .accessibility_label(accessibility)
+        .disabled(disabled)
+        .dropdown_menu(move |mut menu, _, _| {
+            for container in Container::AUDIO {
+                let menu_model = model.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(container.label())
+                        .checked(container == current)
+                        .on_click(move |_, _, cx| {
+                            menu_model.update(cx, |model, cx| {
+                                model.set_item_audio_container(item_id, container);
+                                cx.emit(QueueEvent::Changed);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+fn audio_codec_menu(
+    model: Entity<QueueModel>,
+    item: &QueueItem,
+    access: SettingsAccess,
+    cx: &App,
+) -> AnyElement {
+    let item_id = item.id();
+    let current = item.audio_codec();
+    if access == SettingsAccess::ReadOnly {
+        return read_only_value(current.label(), cx);
+    }
+
+    let disabled = access == SettingsAccess::Disabled;
+    let tooltip = if disabled {
+        "ダウンロード中は変更できません"
+    } else {
+        "音声コーデックを変更"
+    };
+    let accessibility = if disabled {
+        format!("音声コーデック: {}", current.label())
+    } else {
+        format!("音声コーデック: {}（変更）", current.label())
+    };
+
+    Button::new(("audio-codec", item_id))
+        .outline()
+        .small()
+        .w_full()
+        .icon(IconName::ChevronDown)
+        .label(current.label())
+        .tooltip(tooltip)
+        .accessibility_label(accessibility)
+        .disabled(disabled)
+        .dropdown_menu(move |mut menu, _, _| {
+            for codec in AudioCodec::ALL {
+                let menu_model = model.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(codec.label())
+                        .checked(codec == current)
+                        .on_click(move |_, _, cx| {
+                            menu_model.update(cx, |model, cx| {
+                                model.set_item_audio_codec(item_id, codec);
                                 cx.emit(QueueEvent::Changed);
                                 cx.notify();
                             });
@@ -926,7 +1114,7 @@ fn container_menu(
 ) -> AnyElement {
     let item_id = item.id();
     let current = item.container();
-    let quality = item.quality();
+    let _quality = item.quality();
     if access == SettingsAccess::ReadOnly {
         return read_only_value(current.label(), cx);
     }
@@ -935,12 +1123,12 @@ fn container_menu(
     let tooltip = if disabled {
         "ダウンロード中は変更できません"
     } else {
-        "コンテナを変更"
+        "映像コンテナを変更"
     };
     let accessibility = if disabled {
-        format!("コンテナ: {}", current.label())
+        format!("映像コンテナ: {}", current.label())
     } else {
-        format!("コンテナ: {}（変更）", current.label())
+        format!("映像コンテナ: {}（変更）", current.label())
     };
 
     Button::new(("container", item_id))
@@ -953,8 +1141,7 @@ fn container_menu(
         .accessibility_label(accessibility)
         .disabled(disabled)
         .dropdown_menu(move |mut menu, _, _| {
-            for container in Container::options_for(quality) {
-                let container = *container;
+            for container in Container::VIDEO {
                 let menu_model = model.clone();
                 menu = menu.item(
                     PopupMenuItem::new(container.label())

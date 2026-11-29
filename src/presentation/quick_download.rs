@@ -31,8 +31,9 @@ use crate::application::download::quick::{
 use crate::application::download::quick_url::{QuickUrlError, validate_quick_url};
 use crate::application::files::FileLauncher;
 use crate::domain::download::{
-    AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
-    DEFAULT_QUALITY, ItemStatus, Quality, compact_url, resolve_container,
+    AudioCodec, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER,
+    DEFAULT_QUALITY, ItemStatus, Quality, VideoCodec, compact_url, container_index,
+    resolve_container,
 };
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
@@ -57,6 +58,9 @@ pub struct QuickDownloadView {
     quality: Entity<SelectState<Vec<&'static str>>>,
     audio: Entity<SelectState<Vec<&'static str>>>,
     container: Entity<SelectState<Vec<&'static str>>>,
+    video_codec: Entity<SelectState<Vec<&'static str>>>,
+    audio_container: Entity<SelectState<Vec<&'static str>>>,
+    audio_codec: Entity<SelectState<Vec<&'static str>>>,
     default_quality: Quality,
     default_audio: AudioQuality,
     default_container: Container,
@@ -116,12 +120,9 @@ impl QuickDownloadView {
             )
         });
         let settings_container = queue.read(cx).settings().container();
-        let container_options = Container::options_for(default_quality);
-        let selected_container = resolve_container(default_quality, None, settings_container);
-        let selected_container_index = container_options
-            .iter()
-            .position(|container| *container == selected_container)
-            .unwrap_or(0);
+        let container_options = Container::VIDEO;
+        let selected_container_index =
+            container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
         let container_labels = container_options
             .iter()
             .map(|container| container.label())
@@ -130,6 +131,35 @@ impl QuickDownloadView {
             SelectState::new(
                 container_labels,
                 Some(IndexPath::new(selected_container_index)),
+                window,
+                cx,
+            )
+        });
+        let settings_snapshot = *queue.read(cx).settings();
+        let video_codec = cx.new(|cx| {
+            SelectState::new(
+                VideoCodec::ALL.map(VideoCodec::label).to_vec(),
+                Some(IndexPath::new(settings_snapshot.video_codec().index())),
+                window,
+                cx,
+            )
+        });
+        let audio_container = cx.new(|cx| {
+            SelectState::new(
+                Container::AUDIO.map(Container::label).to_vec(),
+                Some(IndexPath::new(container_index(
+                    &Container::AUDIO,
+                    settings_snapshot.audio_container(),
+                    DEFAULT_AUDIO_CONTAINER,
+                ))),
+                window,
+                cx,
+            )
+        });
+        let audio_codec = cx.new(|cx| {
+            SelectState::new(
+                AudioCodec::ALL.map(AudioCodec::label).to_vec(),
+                Some(IndexPath::new(settings_snapshot.audio_codec().index())),
                 window,
                 cx,
             )
@@ -169,11 +199,14 @@ impl QuickDownloadView {
                 QueueEvent::QualityDefaultChanged(quality) => {
                     this.sync_quality_default(*quality, window, cx);
                 }
-                QueueEvent::AudioDefaultChanged(audio) => {
-                    this.sync_audio_default(*audio, window, cx);
-                }
                 QueueEvent::ContainerDefaultChanged(container) => {
                     this.sync_container_default(*container, window, cx);
+                }
+                QueueEvent::AudioContainerDefaultChanged(container) => {
+                    let _ = container;
+                }
+                QueueEvent::AudioCodecDefaultChanged(codec) => {
+                    let _ = codec;
                 }
                 QueueEvent::Changed => this.sync_download_defaults(window, cx),
             },
@@ -189,6 +222,9 @@ impl QuickDownloadView {
             quality,
             audio,
             container,
+            video_codec,
+            audio_container,
+            audio_codec,
             default_quality,
             default_audio,
             default_container: settings_container,
@@ -355,16 +391,31 @@ impl QuickDownloadView {
             .selected_index(cx)
             .map(|index| AudioQuality::from_index(index.row))
             .unwrap_or(DEFAULT_AUDIO);
+        let settings = *self.queue.read(cx).settings();
         let container = self
             .container
             .read(cx)
             .selected_index(cx)
-            .and_then(|index| Container::options_for(quality).get(index.row).copied())
-            .unwrap_or(if quality == Quality::AudioOnly {
-                DEFAULT_AUDIO_CONTAINER
-            } else {
-                DEFAULT_CONTAINER
-            });
+            .and_then(|index| Container::VIDEO.get(index.row).copied())
+            .unwrap_or(DEFAULT_CONTAINER);
+        let video_codec = self
+            .video_codec
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| VideoCodec::ALL[index.row])
+            .unwrap_or(settings.video_codec());
+        let audio_container = self
+            .audio_container
+            .read(cx)
+            .selected_index(cx)
+            .and_then(|index| Container::AUDIO.get(index.row).copied())
+            .unwrap_or(settings.audio_container());
+        let audio_codec = self
+            .audio_codec
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| AudioCodec::ALL[index.row])
+            .unwrap_or(settings.audio_codec());
         let destination = self
             .destination
             .read(cx)
@@ -383,7 +434,16 @@ impl QuickDownloadView {
                     container,
                     &destination,
                 )?,
-                None => model.add_single_url(&url, quality, audio, container, &destination)?,
+                None => model.add_single_url_with(
+                    &url,
+                    quality,
+                    audio,
+                    container,
+                    video_codec,
+                    audio_container,
+                    audio_codec,
+                    &destination,
+                )?,
             };
             cx.emit(QueueEvent::Changed);
             cx.notify();
@@ -549,7 +609,8 @@ impl QuickDownloadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let options = Container::options_for(quality);
+        let _ = quality;
+        let options = Container::VIDEO;
         let selected = options
             .iter()
             .position(|container| *container == selected)
@@ -704,11 +765,11 @@ impl QuickDownloadView {
                                         .flex_1()
                                         .min_w_0()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("音質"))
+                                        .child(div().text_xs().font_medium().child("映像コンテナ"))
                                         .child(
-                                            Select::new(&self.audio)
-                                                .id("quick-audio")
-                                                .accessibility_label("音質")
+                                            Select::new(&self.container)
+                                                .id("quick-container")
+                                                .accessibility_label("映像コンテナ")
                                                 .w_full()
                                                 .disabled(settings_disabled),
                                         ),
@@ -718,11 +779,39 @@ impl QuickDownloadView {
                                         .flex_1()
                                         .min_w_0()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("コンテナ"))
+                                        .child(div().text_xs().font_medium().child("映像コーデック"))
                                         .child(
-                                            Select::new(&self.container)
-                                                .id("quick-container")
-                                                .accessibility_label("コンテナ")
+                                            Select::new(&self.video_codec)
+                                                .id("quick-video-codec")
+                                                .accessibility_label("映像コーデック")
+                                                .w_full()
+                                                .disabled(settings_disabled),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                        .child(
+                                            Select::new(&self.audio_container)
+                                                .id("quick-audio-container")
+                                                .accessibility_label("音声コンテナ")
+                                                .w_full()
+                                                .disabled(settings_disabled),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(div().text_xs().font_medium().child("音声コーデック"))
+                                        .child(
+                                            Select::new(&self.audio_codec)
+                                                .id("quick-audio-codec")
+                                                .accessibility_label("音声コーデック")
                                                 .w_full()
                                                 .disabled(settings_disabled),
                                         ),

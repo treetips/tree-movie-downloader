@@ -19,7 +19,9 @@ use crate::application::download::engine::{
 };
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
-use crate::domain::download::{AudioQuality, Container, Quality, compact_url, yt_dlp_url};
+use crate::domain::download::{
+    AudioCodec, AudioQuality, Container, Quality, VideoCodec, compact_url, yt_dlp_url,
+};
 use crate::infrastructure::file_actions::expand_path;
 use crate::infrastructure::tools::{ToolPaths, is_executable_file};
 
@@ -432,7 +434,15 @@ fn run_once(
         .arg("after_move:TMD_METADATA:%(.{title,thumbnail,filepath})j")
         .arg("--no-quiet");
 
-    apply_container_args(&mut command, task.quality, task.audio, task.container);
+    apply_container_args(
+        &mut command,
+        task.quality,
+        task.audio,
+        task.container,
+        task.video_codec,
+        task.audio_container,
+        task.audio_codec,
+    );
 
     command
         .arg("-f")
@@ -987,10 +997,16 @@ fn apply_container_args(
     quality: Quality,
     audio: AudioQuality,
     container: Container,
+    video_codec: VideoCodec,
+    audio_container: Container,
+    audio_codec: AudioCodec,
 ) {
     let container_label = container.label().to_lowercase();
     if quality == Quality::AudioOnly {
-        command.arg("-x").arg("--audio-format").arg(container_label);
+        command
+            .arg("-x")
+            .arg("--audio-format")
+            .arg(audio_container.label().to_lowercase());
 
         let audio_quality = match audio {
             AudioQuality::Best => Some("0"),
@@ -998,7 +1014,10 @@ fn apply_container_args(
             AudioQuality::Kbps128 => Some("128K"),
             AudioQuality::Mute => None,
         };
-        let is_lossy = matches!(container, Container::M4a | Container::Mp3 | Container::Opus);
+        let is_lossy = matches!(
+            audio_container,
+            Container::M4a | Container::Mp3 | Container::Opus
+        );
         if let Some(audio_quality) = audio_quality.filter(|_| is_lossy) {
             command.arg("--audio-quality").arg(audio_quality);
         }
@@ -1007,7 +1026,13 @@ fn apply_container_args(
             .arg("--merge-output-format")
             .arg(&container_label)
             .arg("--remux-video")
-            .arg(&container_label);
+            .arg(&container_label)
+            .arg("--format-sort")
+            .arg(format!(
+                "vcodec:{},acodec:{}",
+                video_codec.label(),
+                audio_codec.label()
+            ));
     }
 }
 
@@ -1237,6 +1262,7 @@ fn escape_applescript(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::download::DEFAULT_VIDEO_CODEC;
 
     use crate::application::download::engine::terminal_feedback;
 
@@ -1247,6 +1273,9 @@ mod tests {
             quality: Quality::P1080,
             audio: AudioQuality::Best,
             container: Container::Mkv,
+            video_codec: DEFAULT_VIDEO_CODEC,
+            audio_container: Container::M4a,
+            audio_codec: AudioCodec::Aac,
             destination: "/tmp".into(),
             filename_template: "${uploadDate}_${title}.${ext}".into(),
             cookies_from_browser: None,
@@ -1473,6 +1502,9 @@ mod tests {
             Quality::AudioOnly,
             AudioQuality::Best,
             Container::M4a,
+            DEFAULT_VIDEO_CODEC,
+            Container::M4a,
+            AudioCodec::Aac,
         );
         assert_eq!(
             args(&command),
@@ -1485,6 +1517,9 @@ mod tests {
             Quality::AudioOnly,
             AudioQuality::Kbps128,
             Container::Flac,
+            DEFAULT_VIDEO_CODEC,
+            Container::Flac,
+            AudioCodec::Flac,
         );
         assert_eq!(args(&command), vec!["-x", "--audio-format", "flac"]);
 
@@ -1494,10 +1529,20 @@ mod tests {
             Quality::P1080,
             AudioQuality::Best,
             Container::Webm,
+            DEFAULT_VIDEO_CODEC,
+            Container::M4a,
+            AudioCodec::Aac,
         );
         assert_eq!(
             args(&command),
-            vec!["--merge-output-format", "webm", "--remux-video", "webm"]
+            vec![
+                "--merge-output-format",
+                "webm",
+                "--remux-video",
+                "webm",
+                "--format-sort",
+                "vcodec:h264,acodec:aac"
+            ]
         );
     }
 

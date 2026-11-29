@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::application::download::queue::Queue;
-use crate::domain::download::{AudioQuality, Container, Quality};
+use crate::domain::download::{AudioCodec, AudioQuality, Container, Quality, VideoCodec};
 use crate::domain::settings::{AppSettings, WallpaperSource};
 
 #[derive(Clone, Debug)]
@@ -58,6 +58,9 @@ pub fn apply_download_settings(queue: &mut Queue, settings: &AppSettings) {
     queue.set_quality(Quality::from_index(settings.quality_index));
     queue.set_audio(AudioQuality::from_index(settings.audio_index));
     queue.set_container(Container::from_index(settings.container_index));
+    queue.set_video_codec(VideoCodec::from_index(settings.video_codec_index));
+    queue.set_audio_container(Container::from_index(settings.audio_container_index));
+    queue.set_audio_codec(AudioCodec::from_index(settings.audio_codec_index));
     queue.set_retries(settings.retries);
 }
 

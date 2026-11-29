@@ -6,7 +6,10 @@ use std::ops::{Deref, DerefMut};
 use gpui_kit::EventEmitter;
 
 use crate::application::download::queue::{Queue, QueueItem};
-use crate::domain::download::{AudioQuality, Container, ItemStatus, Quality, Site};
+use crate::domain::download::{AudioCodec, AudioQuality, Container, ItemStatus, Quality, Site};
+
+#[cfg(test)]
+use crate::domain::download::{DEFAULT_AUDIO_CODEC, DEFAULT_AUDIO_CONTAINER, DEFAULT_VIDEO_CODEC};
 use crate::presentation::download::thumbnail::Thumbnail;
 
 /// キューの変更を他のビューへ知らせるイベント。
@@ -14,8 +17,9 @@ use crate::presentation::download::thumbnail::Thumbnail;
 pub enum QueueEvent {
     Changed,
     QualityDefaultChanged(Quality),
-    AudioDefaultChanged(AudioQuality),
     ContainerDefaultChanged(Container),
+    AudioContainerDefaultChanged(Container),
+    AudioCodecDefaultChanged(AudioCodec),
 }
 
 pub struct QueueModel {
@@ -231,6 +235,9 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
             "/tmp",
         );
         let id = model.items().last().unwrap().id();
@@ -255,6 +262,9 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
             "/tmp",
         );
         let id = model.items().last().unwrap().id();
@@ -272,6 +282,9 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
             "/tmp",
         );
         let id = model.items().last().unwrap().id();
@@ -291,6 +304,9 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
             "/tmp",
         );
         let other_id = model.items().last().unwrap().id();
@@ -304,6 +320,9 @@ mod tests {
             DEFAULT_QUALITY,
             DEFAULT_AUDIO,
             DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
             "/tmp",
         );
         let last_id = model.items().last().unwrap().id();

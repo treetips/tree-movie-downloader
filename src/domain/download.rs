@@ -73,16 +73,6 @@ impl AudioQuality {
         }
     }
 
-    /// 表のメニューボタンに出す短い表記。
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Best => "最高",
-            Self::Kbps192 => "192k",
-            Self::Kbps128 => "128k",
-            Self::Mute => "なし",
-        }
-    }
-
     pub fn index(self) -> usize {
         Self::ALL
             .iter()
@@ -225,6 +215,9 @@ pub struct DownloadSettings {
     quality: Quality,
     audio: AudioQuality,
     container: Container,
+    video_codec: VideoCodec,
+    audio_container: Container,
+    audio_codec: AudioCodec,
     retries: usize,
 }
 
@@ -234,6 +227,9 @@ impl Default for DownloadSettings {
             quality: DEFAULT_QUALITY,
             audio: DEFAULT_AUDIO,
             container: DEFAULT_CONTAINER,
+            video_codec: DEFAULT_VIDEO_CODEC,
+            audio_container: DEFAULT_AUDIO_CONTAINER,
+            audio_codec: DEFAULT_AUDIO_CODEC,
             retries: 3,
         }
     }
@@ -262,6 +258,30 @@ impl DownloadSettings {
 
     pub fn set_container(&mut self, container: Container) {
         self.container = container;
+    }
+
+    pub fn video_codec(&self) -> VideoCodec {
+        self.video_codec
+    }
+
+    pub fn set_video_codec(&mut self, video_codec: VideoCodec) {
+        self.video_codec = video_codec;
+    }
+
+    pub fn audio_container(&self) -> Container {
+        self.audio_container
+    }
+
+    pub fn set_audio_container(&mut self, audio_container: Container) {
+        self.audio_container = audio_container;
+    }
+
+    pub fn audio_codec(&self) -> AudioCodec {
+        self.audio_codec
+    }
+
+    pub fn set_audio_codec(&mut self, audio_codec: AudioCodec) {
+        self.audio_codec = audio_codec;
     }
 
     pub fn retries(&self) -> usize {
@@ -563,3 +583,95 @@ mod tests {
         }
     }
 }
+
+/// 映像コーデック。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodec {
+    H264,
+    H265,
+    Vp8,
+    Vp9,
+    Av1,
+    Theora,
+    Mpeg4,
+}
+
+impl VideoCodec {
+    pub const ALL: [Self; 7] = [
+        Self::H264,
+        Self::H265,
+        Self::Vp8,
+        Self::Vp9,
+        Self::Av1,
+        Self::Theora,
+        Self::Mpeg4,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::H265 => "h265",
+            Self::Vp8 => "vp8",
+            Self::Vp9 => "vp9",
+            Self::Av1 => "av1",
+            Self::Theora => "theora",
+            Self::Mpeg4 => "mpeg4",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(DEFAULT_VIDEO_CODEC)
+    }
+}
+
+pub const DEFAULT_VIDEO_CODEC: VideoCodec = VideoCodec::H264;
+
+/// 音声コーデック。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodec {
+    Aac,
+    Mp3,
+    Opus,
+    Vorbis,
+    Flac,
+    Alac,
+    Ac3,
+}
+
+impl AudioCodec {
+    pub const ALL: [Self; 7] = [
+        Self::Aac,
+        Self::Mp3,
+        Self::Opus,
+        Self::Vorbis,
+        Self::Flac,
+        Self::Alac,
+        Self::Ac3,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Mp3 => "mp3",
+            Self::Opus => "opus",
+            Self::Vorbis => "vorbis",
+            Self::Flac => "flac",
+            Self::Alac => "alac",
+            Self::Ac3 => "ac3",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(DEFAULT_AUDIO_CODEC)
+    }
+}
+
+pub const DEFAULT_AUDIO_CODEC: AudioCodec = AudioCodec::Aac;
