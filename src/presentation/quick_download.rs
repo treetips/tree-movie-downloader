@@ -828,6 +828,7 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .h_full()
+                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コンテナ"))
                                                 .child(
@@ -858,6 +859,7 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .h_full()
+                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コーデック"))
                                                 .child(
@@ -932,6 +934,7 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .h_full()
+                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コンテナ"))
                                                 .child(
@@ -962,6 +965,7 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .h_full()
+                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コーデック"))
                                                 .child(
