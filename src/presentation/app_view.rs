@@ -12,6 +12,7 @@ use gpui_kit::component::{
     WindowExt as _,
     alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants},
+    checkbox::Checkbox,
     h_flex,
     input::{Textarea, TextareaState},
     link::Link,
@@ -55,6 +56,57 @@ use crate::presentation::updates::controller::{
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_image_from_data, wallpaper_layer};
 
 gpui_kit::actions!([AddUrls, StartOrPause, RetryFailed, CheckForUpdates, QuitApp]);
+
+/// カスタムコーデック優先順位ダイアログの状態。
+pub(crate) struct CodecPriorityEditor {
+    video: bool,
+    priority: Vec<usize>,
+}
+
+impl CodecPriorityEditor {
+    fn labels(&self) -> Vec<&'static str> {
+        if self.video {
+            crate::domain::download::VideoCodec::ALL
+                .iter()
+                .map(|codec| codec.label())
+                .collect()
+        } else {
+            crate::domain::download::AudioCodec::ALL
+                .iter()
+                .map(|codec| codec.label())
+                .collect()
+        }
+    }
+
+    fn toggle(&mut self, index: usize, enabled: bool) {
+        if enabled {
+            if !self.priority.contains(&index) {
+                self.priority.push(index);
+            }
+        } else {
+            self.priority.retain(|value| *value != index);
+        }
+    }
+
+    fn move_item(&mut self, index: usize, up: bool) {
+        let position = match self.priority.iter().position(|value| *value == index) {
+            Some(position) => position,
+            None => return,
+        };
+        let target = if up {
+            match position.checked_sub(1) {
+                Some(target) => target,
+                None => return,
+            }
+        } else {
+            match self.priority.get(position + 1) {
+                Some(_) => position + 1,
+                None => return,
+            }
+        };
+        self.priority.swap(position, target);
+    }
+}
 
 pub struct AppView {
     tool_bootstrap: Entity<ToolBootstrap>,
@@ -242,19 +294,23 @@ impl AppView {
                 cx,
             )
         });
-        let quick_subscription = cx.subscribe(&quick_download, |this, _, event, cx| {
-            match event {
-                QuickDownloadEvent::OpenBatch => {
-                    this.view_model
-                        .update(cx, |model, _| model.set_page(Page::Batch));
+        let quick_subscription =
+            cx.subscribe_in(&quick_download, window, |this, _, event, window, cx| {
+                match event {
+                    QuickDownloadEvent::OpenBatch => {
+                        this.view_model
+                            .update(cx, |model, _| model.set_page(Page::Batch));
+                    }
+                    QuickDownloadEvent::OpenSettings => {
+                        this.view_model
+                            .update(cx, |model, _| model.set_page(Page::Settings));
+                    }
+                    QuickDownloadEvent::OpenCodecPriority(video) => {
+                        this.open_codec_priority_dialog(*video, window, cx);
+                    }
                 }
-                QuickDownloadEvent::OpenSettings => {
-                    this.view_model
-                        .update(cx, |model, _| model.set_page(Page::Settings));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            });
         let settings_container = queue.read(cx).settings().container();
         let video_container_index =
             container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
@@ -924,6 +980,13 @@ impl AppView {
                                         .selected_index(cx)
                                         .map(|index| index.row)
                                         .unwrap_or(0);
+                                    if video_priority_index == VideoCodecPreset::Custom.index() {
+                                        confirm_view.update(cx, |this, cx| {
+                                            window.close_dialog(cx);
+                                            this.open_codec_priority_dialog(true, window, cx);
+                                        });
+                                        return;
+                                    }
                                     let video_priority = resolve_video_priority(
                                         video_priority_index,
                                         &confirm_view
@@ -944,6 +1007,13 @@ impl AppView {
                                         .selected_index(cx)
                                         .map(|index| index.row)
                                         .unwrap_or(0);
+                                    if audio_priority_index == AudioCodecPreset::Custom.index() {
+                                        confirm_view.update(cx, |this, cx| {
+                                            window.close_dialog(cx);
+                                            this.open_codec_priority_dialog(false, window, cx);
+                                        });
+                                        return;
+                                    }
                                     let audio_priority = resolve_audio_priority(
                                         audio_priority_index,
                                         &confirm_view
@@ -2361,6 +2431,166 @@ impl AppView {
             });
         })
         .detach();
+    }
+    /// カスタム優先順位を設定とキューへ反映する。
+    fn apply_codec_priority(&mut self, video: bool, priority: [usize; 7], cx: &mut Context<Self>) {
+        let Some(data) = self.settings_data.as_mut() else {
+            return;
+        };
+        if video {
+            data.settings.video_codec_custom_priority = priority.to_vec();
+        } else {
+            data.settings.audio_codec_custom_priority = priority.to_vec();
+        }
+        let settings = data.settings.clone();
+        self.queue.update(cx, |model, cx| {
+            apply_download_settings(model, &settings);
+            cx.emit(QueueEvent::Changed);
+            cx.notify();
+        });
+    }
+
+    /// コーデックのカスタム優先順位を編集するダイアログを開く。
+    fn open_codec_priority_dialog(
+        &mut self,
+        video: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.settings_data.as_ref() else {
+            return;
+        };
+        let priority = if video {
+            data.settings.video_codec_custom_priority.to_vec()
+        } else {
+            data.settings.audio_codec_custom_priority.to_vec()
+        };
+        let editor = cx.new(|_| CodecPriorityEditor { video, priority });
+        let view = cx.entity();
+        let sender = self.settings_save_sender.clone();
+        let services = self.services.clone();
+
+        window.open_dialog(cx, move |dialog, _dialog_window, dialog_cx| {
+            let editor = editor.clone();
+            let view = view.clone();
+            let sender = sender.clone();
+            let services = services.clone();
+
+            dialog
+                .title(if video {
+                    "映像コーデックの優先順位"
+                } else {
+                    "音声コーデックの優先順位"
+                })
+                .width(px(480.))
+                .centered()
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(div().text_sm().child(
+                            "チェックしたコーデックを上から順に優先します。↑↓で並べ替えられます。",
+                        ))
+                        .child({
+                            let labels = editor.read(dialog_cx).labels();
+                            let rows: Vec<gpui_kit::AnyElement> = labels
+                                .iter()
+                                .enumerate()
+                                .map(|(index, label)| {
+                                    let checked = editor.read(dialog_cx).priority.contains(&index);
+                                    let id = format!("codec-priority-{index}");
+                                    let cb_id = id.clone();
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Checkbox::new(cb_id)
+                                                .checked(checked)
+                                                .label(*label)
+                                                .on_click({
+                                                    let editor = editor.clone();
+                                                    move |checked: &bool, _, cx| {
+                                                        editor.update(cx, |state, cx| {
+                                                            state.toggle(index, *checked);
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("codec-up-{index}"))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ChevronUp)
+                                                .disabled(!checked)
+                                                .on_click({
+                                                    let editor = editor.clone();
+                                                    move |_, _, cx| {
+                                                        editor.update(cx, |state, cx| {
+                                                            state.move_item(index, true);
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(format!("codec-down-{index}"))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ChevronDown)
+                                                .disabled(!checked)
+                                                .on_click({
+                                                    let editor = editor.clone();
+                                                    move |_, _, cx| {
+                                                        editor.update(cx, |state, cx| {
+                                                            state.move_item(index, false);
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .into_any_element()
+                                })
+                                .collect();
+                            v_flex().w_full().gap_1().children(rows)
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("cancel-codec-priority")
+                                .label("キャンセル")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("confirm-codec-priority")
+                                .primary()
+                                .label("適用")
+                                .on_click(move |_, window, cx| {
+                                    let priority = editor.read(cx).priority.clone();
+                                    let mut padded = priority.clone();
+                                    for index in 0..7 {
+                                        if !padded.contains(&index) {
+                                            padded.push(index);
+                                        }
+                                    }
+                                    let mut array = [0usize; 7];
+                                    array.copy_from_slice(&padded[..7]);
+                                    view.update(cx, |this, cx| {
+                                        this.apply_codec_priority(video, array, cx);
+                                    });
+                                    let _ = sender.try_send(StagedSettings {
+                                        settings: services.settings.load(),
+                                        revision: 0,
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+        });
     }
 }
 

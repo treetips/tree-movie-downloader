@@ -44,9 +44,11 @@ use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 use crate::presentation::updates::controller::UpdateController;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum QuickDownloadEvent {
     OpenBatch,
     OpenSettings,
+    OpenCodecPriority(bool),
 }
 
 impl EventEmitter<QuickDownloadEvent> for QuickDownloadView {}
@@ -186,6 +188,30 @@ impl QuickDownloadView {
                     cx.notify();
                 }
             });
+        let video_codec_subscription = cx.subscribe_in(
+            &video_codec,
+            window,
+            |_this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                if *label == VideoCodecPreset::Custom.label() {
+                    cx.emit(QuickDownloadEvent::OpenCodecPriority(true));
+                }
+            },
+        );
+        let audio_codec_subscription = cx.subscribe_in(
+            &audio_codec,
+            window,
+            |_this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                if *label == AudioCodecPreset::Custom.label() {
+                    cx.emit(QuickDownloadEvent::OpenCodecPriority(false));
+                }
+            },
+        );
         let quality_subscription = cx.subscribe_in(
             &quality,
             window,
@@ -241,6 +267,8 @@ impl QuickDownloadView {
                 update_subscription,
                 input_subscription,
                 quality_subscription,
+                video_codec_subscription,
+                audio_codec_subscription,
                 defaults_subscription,
             ],
         }
