@@ -49,8 +49,8 @@ const FILENAME_VARIABLES: [(&str, &str); 11] = [
     ("ext", "ファイル拡張子"),
 ];
 use crate::domain::download::{
-    AudioCodec, AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY,
-    DownloadSettings, Quality, RETRY_CHOICES, RETRY_LABELS, VideoCodec, VideoCodecPreset,
+    AudioCodec, AudioCodecPreset, Container, DEFAULT_QUALITY, DownloadSettings, Quality,
+    RETRY_CHOICES, RETRY_LABELS, VideoCodec, VideoCodecPreset, audio_container_from_index,
     audio_priority_label, video_priority_label,
 };
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
@@ -157,6 +157,8 @@ impl SettingsPage {
         {
             settings.quality_index = DEFAULT_QUALITY.index();
         }
+        settings.audio_container_index =
+            audio_container_from_index(settings.audio_container_index).index();
         apply_theme(&settings, window, cx);
 
         if let Some(id) = settings.wallpaper.as_deref()
@@ -947,15 +949,6 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.model_settings(cx);
-        let audio_container_labels = Container::AUDIO
-            .iter()
-            .map(|container| container.label())
-            .collect::<Vec<_>>()
-            .join("、");
-        let audio_container_note = format!(
-            "映像なしでは音声用コンテナ（{audio_container_labels}）を使います。初期値は{}です。",
-            DEFAULT_AUDIO_CONTAINER.label()
-        );
         let sound_enabled = self.settings.play_sound;
         let preview_color = self
             .settings
@@ -1648,6 +1641,40 @@ impl Render for SettingsPage {
                                                             ),
                                                     ))
                                                     .child(download_default_row(
+                                                        "音声コンテナ",
+                                                        RadioGroup::horizontal("audio_container")
+                                                            .children(Container::AUDIO.map(|container| {
+                                                                download_default_radio(
+                                                                    container.label(),
+                                                                    Some(container.description()),
+                                                                )
+                                                            }))
+                                                            .selected_index(Some(
+                                                                Container::AUDIO
+                                                                    .iter()
+                                                                    .position(|container| {
+                                                                        *container == audio_container_from_index(self.settings.audio_container_index)
+                                                                    })
+                                                                    .unwrap_or(0),
+                                                            ))
+                                                            .on_change(cx.listener(
+                                                                |this, index, window, cx| {
+                                                                    let container: Container =
+                                                                        Container::AUDIO[*index];
+                                                                    this.settings.audio_container_index =
+                                                                        container.index();
+                                                                    this.update_download_defaults(
+                                                                        cx,
+                                                                        |model| {
+                                                                            model.set_audio_container(container);
+                                                                        },
+                                                                        QueueEvent::AudioContainerDefaultChanged(container),
+                                                                    );
+                                                                    this.save(window, cx);
+                                                                },
+                                                            )),
+                                                    ))
+                                                    .child(download_default_row(
                                                         "音声コーデック",
                                                         v_flex()
                                                             .w_full()
@@ -1736,21 +1763,6 @@ impl Render for SettingsPage {
                                                                 },
                                                             ),
                                                     ))
-                                                    .when(
-                                                        settings.quality() == Quality::AudioOnly,
-                                                        |this| {
-                                                            this.child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        cx.theme().muted_foreground,
-                                                                    )
-                                                                    .child(
-                                                                        audio_container_note,
-                                                                    ),
-                                                            )
-                                                        },
-                                                    )
                                                     .child(
                                                         div()
                                                             .text_xs()

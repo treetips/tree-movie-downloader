@@ -69,6 +69,7 @@ pub struct QuickDownloadView {
     default_quality: Quality,
     default_audio: AudioQuality,
     default_container: Container,
+    default_audio_container: Container,
     details_open: bool,
     error_expanded: bool,
     job_id: Option<u64>,
@@ -218,6 +219,9 @@ impl QuickDownloadView {
                 QueueEvent::ContainerDefaultChanged(container) => {
                     this.sync_container_default(*container, window, cx);
                 }
+                QueueEvent::AudioContainerDefaultChanged(container) => {
+                    this.sync_audio_container_default(*container, window, cx);
+                }
                 QueueEvent::Changed => this.sync_download_defaults(window, cx),
             },
         );
@@ -238,6 +242,7 @@ impl QuickDownloadView {
             default_quality,
             default_audio,
             default_container: settings_container,
+            default_audio_container: settings_snapshot.audio_container(),
             details_open: false,
             error_expanded: false,
             job_id: None,
@@ -260,9 +265,14 @@ impl QuickDownloadView {
     }
 
     pub fn sync_download_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (quality, audio, container) = {
+        let (quality, audio, container, audio_container) = {
             let settings = self.queue.read(cx).settings();
-            (settings.quality(), settings.audio(), settings.container())
+            (
+                settings.quality(),
+                settings.audio(),
+                settings.container(),
+                settings.audio_container(),
+            )
         };
         if quality != self.default_quality {
             self.sync_quality_default(quality, window, cx);
@@ -272,6 +282,9 @@ impl QuickDownloadView {
         }
         if container != self.default_container {
             self.sync_container_default(container, window, cx);
+        }
+        if audio_container != self.default_audio_container {
+            self.sync_audio_container_default(audio_container, window, cx);
         }
     }
 
@@ -579,6 +592,14 @@ impl QuickDownloadView {
             .unwrap_or_else(|| resolve_container(quality, None, self.default_container))
     }
 
+    fn selected_audio_container(&self, cx: &Context<Self>) -> Container {
+        self.audio_container
+            .read(cx)
+            .selected_index(cx)
+            .and_then(|index| Container::AUDIO.get(index.row).copied())
+            .unwrap_or(self.default_audio_container)
+    }
+
     fn sync_quality_default(
         &mut self,
         quality: Quality,
@@ -627,6 +648,30 @@ impl QuickDownloadView {
                 window,
                 cx,
             );
+        }
+    }
+
+    fn sync_audio_container_default(
+        &mut self,
+        container: Container,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.selected_audio_container(cx);
+        let should_apply = current == self.default_audio_container;
+        self.default_audio_container = container;
+        if should_apply {
+            self.audio_container.update(cx, |state, cx| {
+                state.set_selected_index(
+                    Some(IndexPath::new(container_index(
+                        &Container::AUDIO,
+                        container,
+                        DEFAULT_AUDIO_CONTAINER,
+                    ))),
+                    window,
+                    cx,
+                );
+            });
         }
     }
 
@@ -832,8 +877,6 @@ impl QuickDownloadView {
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
-                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コンテナ"))
                                                 .child(
@@ -938,8 +981,6 @@ impl QuickDownloadView {
                                             v_flex()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .h_full()
-                                                .justify_start()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コンテナ"))
                                                 .child(
