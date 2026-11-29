@@ -788,6 +788,21 @@ impl QuickDownloadView {
                                                         .accessibility_label("映像コンテナ")
                                                         .w_full()
                                                         .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            Container::VIDEO[
+                                                                self.container
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0)
+                                                            ]
+                                                            .description(),
+                                                        ),
                                                 ),
                                         )
                                         .child(
@@ -835,6 +850,21 @@ impl QuickDownloadView {
                                                         .accessibility_label("音声コンテナ")
                                                         .w_full()
                                                         .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            Container::AUDIO[
+                                                                self.audio_container
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0)
+                                                            ]
+                                                            .description(),
+                                                        ),
                                                 ),
                                         )
                                         .child(

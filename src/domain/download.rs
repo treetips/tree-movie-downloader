@@ -115,6 +115,20 @@ impl Container {
         Self::Flac,
     ];
 
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Mp4 => "汎用性が高く、多くの機器・アプリで再生しやすい形式です。",
+            Self::Mkv => {
+                "複数の映像・音声・字幕トラックを1つのファイルにまとめられるため、柔軟な収録・編集に向いています。"
+            }
+            Self::Webm => "軽量で、ブラウザでの再生やWeb配信に適しています。",
+            Self::M4a => "AAC音声を収める一般的な音声コンテナです。",
+            Self::Mp3 => "多くのプレイヤーで再生できる非可逆音声形式です。",
+            Self::Opus => "高効率な非可逆音声コーデックで、容量と音質のバランスに優れます。",
+            Self::Flac => "可逆圧縮で、音質を劣化させずに保存できます。",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",

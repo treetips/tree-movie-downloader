@@ -61,9 +61,6 @@ pub(crate) const DOWNLOAD_QUALITY_CHOICES: [Quality; 4] = [
     Quality::P480,
     Quality::AudioOnly,
 ];
-const MP4_STRENGTH: &str = "汎用性が高く、多くの機器・アプリで再生しやすい形式です。";
-const MKV_STRENGTH: &str = "複数の映像・音声・字幕トラックを1つのファイルにまとめられるため、柔軟な収録・編集に向いています。";
-const WEBM_STRENGTH: &str = "軽量で、ブラウザでの再生やWeb配信に適しています。";
 
 #[derive(Clone)]
 pub(crate) struct SettingsPageData {
@@ -1522,15 +1519,9 @@ impl Render for SettingsPage {
                                                         "映像コンテナ",
                                                         RadioGroup::horizontal("video_container")
                                                             .children(Container::VIDEO.map(|container| {
-                                                                let strength = match container {
-                                                                    Container::Mp4 => MP4_STRENGTH,
-                                                                    Container::Mkv => MKV_STRENGTH,
-                                                                    Container::Webm => WEBM_STRENGTH,
-                                                                    _ => WEBM_STRENGTH,
-                                                                };
                                                                 download_default_radio(
                                                                     container.label(),
-                                                                    Some(strength),
+                                                                    Some(container.description()),
                                                                 )
                                                             }))
                                                             .selected_index(Some(

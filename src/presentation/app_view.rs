@@ -721,7 +721,22 @@ impl AppView {
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("映像コンテナ"))
-                                        .child(Select::new(&add_video_container_select).w_full()),
+                                        .child(Select::new(&add_video_container_select).w_full())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(dialog_cx.theme().muted_foreground)
+                                                .child(
+                                                    Container::VIDEO[
+                                                        add_video_container_select
+                                                            .read(dialog_cx)
+                                                            .selected_index(dialog_cx)
+                                                            .map(|index| index.row)
+                                                            .unwrap_or(0)
+                                                    ]
+                                                    .description(),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     v_flex()
@@ -756,7 +771,22 @@ impl AppView {
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("音声コンテナ"))
-                                        .child(Select::new(&add_audio_container_select).w_full()),
+                                        .child(Select::new(&add_audio_container_select).w_full())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(dialog_cx.theme().muted_foreground)
+                                                .child(
+                                                    Container::AUDIO[
+                                                        add_audio_container_select
+                                                            .read(dialog_cx)
+                                                            .selected_index(dialog_cx)
+                                                            .map(|index| index.row)
+                                                            .unwrap_or(0)
+                                                    ]
+                                                    .description(),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     v_flex()
