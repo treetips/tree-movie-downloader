@@ -38,6 +38,7 @@ use crate::domain::download::{
     DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset,
     audio_priority_label, compact_url, container_index, resolve_container, video_priority_label,
 };
+use crate::presentation::app_view::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
@@ -48,7 +49,6 @@ use crate::presentation::updates::controller::UpdateController;
 pub(crate) enum QuickDownloadEvent {
     OpenBatch,
     OpenSettings,
-    OpenCodecPriority(bool),
 }
 
 impl EventEmitter<QuickDownloadEvent> for QuickDownloadView {}
@@ -74,15 +74,20 @@ pub struct QuickDownloadView {
     job_id: Option<u64>,
     validation_error: Option<QuickUrlError>,
     action_error: Option<String>,
+    video_editor: Entity<CodecPriorityEditor>,
+    audio_editor: Entity<CodecPriorityEditor>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl QuickDownloadView {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         queue: Entity<QueueModel>,
         downloads: Entity<DownloadManager>,
         updates: Entity<UpdateController>,
         files: Arc<dyn FileLauncher>,
+        video_editor: Entity<CodecPriorityEditor>,
+        audio_editor: Entity<CodecPriorityEditor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -188,30 +193,6 @@ impl QuickDownloadView {
                     cx.notify();
                 }
             });
-        let video_codec_subscription = cx.subscribe_in(
-            &video_codec,
-            window,
-            |_this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
-                let SelectEvent::Confirm(Some(label)) = event else {
-                    return;
-                };
-                if *label == VideoCodecPreset::Custom.label() {
-                    cx.emit(QuickDownloadEvent::OpenCodecPriority(true));
-                }
-            },
-        );
-        let audio_codec_subscription = cx.subscribe_in(
-            &audio_codec,
-            window,
-            |_this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
-                let SelectEvent::Confirm(Some(label)) = event else {
-                    return;
-                };
-                if *label == AudioCodecPreset::Custom.label() {
-                    cx.emit(QuickDownloadEvent::OpenCodecPriority(false));
-                }
-            },
-        );
         let quality_subscription = cx.subscribe_in(
             &quality,
             window,
@@ -262,13 +243,13 @@ impl QuickDownloadView {
             job_id: None,
             validation_error: None,
             action_error: None,
+            video_editor,
+            audio_editor,
             _subscriptions: vec![
                 queue_subscription,
                 update_subscription,
                 input_subscription,
                 quality_subscription,
-                video_codec_subscription,
-                audio_codec_subscription,
                 defaults_subscription,
             ],
         }
@@ -435,8 +416,20 @@ impl QuickDownloadView {
             .selected_index(cx)
             .map(|index| index.row)
             .unwrap_or(0);
-        let video_priority =
-            resolve_video_priority(video_preset_index, settings.video_codec_custom_priority());
+        let video_custom = if video_preset_index == VideoCodecPreset::Custom.index() {
+            let mut list = self.video_editor.read(cx).priority.clone();
+            for index in 0..7 {
+                if !list.contains(&index) {
+                    list.push(index);
+                }
+            }
+            let mut array = [0usize; 7];
+            array.copy_from_slice(&list[..7]);
+            array
+        } else {
+            *settings.video_codec_custom_priority()
+        };
+        let video_priority = resolve_video_priority(video_preset_index, &video_custom);
         let video_codec = video_priority[0];
         let audio_container = self
             .audio_container
@@ -450,8 +443,20 @@ impl QuickDownloadView {
             .selected_index(cx)
             .map(|index| index.row)
             .unwrap_or(0);
-        let audio_priority =
-            resolve_audio_priority(audio_preset_index, settings.audio_codec_custom_priority());
+        let audio_custom = if audio_preset_index == AudioCodecPreset::Custom.index() {
+            let mut list = self.audio_editor.read(cx).priority.clone();
+            for index in 0..7 {
+                if !list.contains(&index) {
+                    list.push(index);
+                }
+            }
+            let mut array = [0usize; 7];
+            array.copy_from_slice(&list[..7]);
+            array
+        } else {
+            *settings.audio_codec_custom_priority()
+        };
+        let audio_priority = resolve_audio_priority(audio_preset_index, &audio_custom);
         let audio_codec = audio_priority[0];
         let destination = self
             .destination
@@ -822,7 +827,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .h(px(32.))
+                                                        .h(px(190.))
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::VIDEO[
@@ -852,7 +857,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     v_flex()
                                                         .text_xs()
-                                                        .h(px(32.))
+                                                        .h(px(190.))
                                                         .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child({
@@ -878,7 +883,20 @@ impl QuickDownloadView {
                                                                 &VideoCodecPreset::from_index(index)
                                                                     .priority(),
                                                             ))
-                                                        }),
+                                                        })
+                                                        .when(
+                                                            self.video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0)
+                                                                == VideoCodecPreset::Custom.index(),
+                                                            |editor_area| {
+                                                                editor_area.child(render_codec_editor(
+                                                                    &self.video_editor, cx,
+                                                                ))
+                                                            },
+                                                        ),
                                                 ),
                                         ),
                                 )
@@ -901,7 +919,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .h(px(32.))
+                                                        .h(px(190.))
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::AUDIO[
@@ -931,7 +949,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     v_flex()
                                                         .text_xs()
-                                                        .h(px(32.))
+                                                        .h(px(190.))
                                                         .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child({
@@ -957,7 +975,20 @@ impl QuickDownloadView {
                                                                 &AudioCodecPreset::from_index(index)
                                                                     .priority(),
                                                             ))
-                                                        }),
+                                                        })
+                                                        .when(
+                                                            self.audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0)
+                                                                == AudioCodecPreset::Custom.index(),
+                                                            |editor_area| {
+                                                                editor_area.child(render_codec_editor(
+                                                                    &self.audio_editor, cx,
+                                                                ))
+                                                            },
+                                                        ),
                                                 ),
                                         ),
                                 ),
