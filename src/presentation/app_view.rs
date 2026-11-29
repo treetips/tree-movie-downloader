@@ -2078,7 +2078,7 @@ pub(crate) fn app_update_available_message(version: &str) -> String {
 fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> impl IntoElement {
     h_flex()
         .w_full()
-        .items_start()
+        .items_center()
         .gap_6()
         .child(
             div()
@@ -2086,7 +2086,6 @@ fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> imp
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .min_h_0()
                 .text_sm()
                 .font_medium()
                 .text_color(cx.theme().muted_foreground)
