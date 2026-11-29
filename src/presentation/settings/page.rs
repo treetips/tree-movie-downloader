@@ -51,7 +51,6 @@ const FILENAME_VARIABLES: [(&str, &str); 11] = [
 use crate::domain::download::{
     AudioCodec, AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_QUALITY,
     DownloadSettings, Quality, RETRY_CHOICES, RETRY_LABELS, VideoCodec, VideoCodecPreset,
-    priority_label,
 };
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_layer};
@@ -805,8 +804,132 @@ impl SettingsPage {
                 .into_any_element()
         }
     }
-}
+    /// 映像コーデックのカスタム優先順位に追加・削除する。
+    fn toggle_video_codec(
+        &mut self,
+        codec: VideoCodec,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = &mut self.settings.video_codec_custom_priority;
+        if enabled {
+            if !list.contains(&codec.index()) {
+                list.push(codec.index());
+            }
+        } else {
+            list.retain(|index| *index != codec.index());
+        }
+        let priority = decode_video_priority(list);
+        self.settings.video_codec_index = priority[0].index();
+        self.update_download_defaults(
+            cx,
+            |model| {
+                model.set_video_codec_priority(priority);
+            },
+            QueueEvent::Changed,
+        );
+        self.save(window, cx);
+        cx.notify();
+    }
 
+    /// 音声コーデックのカスタム優先順位に追加・削除する。
+    fn toggle_audio_codec(
+        &mut self,
+        codec: AudioCodec,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = &mut self.settings.audio_codec_custom_priority;
+        if enabled {
+            if !list.contains(&codec.index()) {
+                list.push(codec.index());
+            }
+        } else {
+            list.retain(|index| *index != codec.index());
+        }
+        let priority = decode_audio_priority(list);
+        self.settings.audio_codec_index = priority[0].index();
+        self.update_download_defaults(
+            cx,
+            |model| {
+                model.set_audio_codec_priority(priority);
+            },
+            QueueEvent::Changed,
+        );
+        self.save(window, cx);
+        cx.notify();
+    }
+
+    /// 映像コーデックのカスタム優先順位を1つ移動する。
+    fn move_video_codec(
+        &mut self,
+        index: usize,
+        up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = &mut self.settings.video_codec_custom_priority;
+        let target = if up {
+            match index.checked_sub(1) {
+                Some(target) => target,
+                None => return,
+            }
+        } else {
+            (index + 1).min(list.len() - 1)
+        };
+        if target == index {
+            return;
+        }
+        list.swap(index, target);
+        let priority = decode_video_priority(list);
+        self.settings.video_codec_index = priority[0].index();
+        self.update_download_defaults(
+            cx,
+            |model| {
+                model.set_video_codec_priority(priority);
+            },
+            QueueEvent::Changed,
+        );
+        self.save(window, cx);
+        cx.notify();
+    }
+
+    /// 音声コーデックのカスタム優先順位を1つ移動する。
+    fn move_audio_codec(
+        &mut self,
+        index: usize,
+        up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = &mut self.settings.audio_codec_custom_priority;
+        let target = if up {
+            match index.checked_sub(1) {
+                Some(target) => target,
+                None => return,
+            }
+        } else {
+            (index + 1).min(list.len() - 1)
+        };
+        if target == index {
+            return;
+        }
+        list.swap(index, target);
+        let priority = decode_audio_priority(list);
+        self.settings.audio_codec_index = priority[0].index();
+        self.update_download_defaults(
+            cx,
+            |model| {
+                model.set_audio_codec_priority(priority);
+            },
+            QueueEvent::Changed,
+        );
+        self.save(window, cx);
+        cx.notify();
+    }
+}
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.model_settings(cx);
@@ -1463,14 +1586,40 @@ impl Render for SettingsPage {
                                                             .when(
                                                                 VideoCodecPreset::from_index(self.settings.video_codec_preset_index) == VideoCodecPreset::Custom,
                                                                 |row| {
-                                                                    row.child(
-                                                                        div().text_xs().child(
-                                                                            priority_label(
-                                                                                &decode_video_priority(&self.settings.video_codec_custom_priority),
-                                                                                VideoCodec::label,
-                                                                            ),
-                                                                        ),
-                                                                    )
+                                                                    let priority = decode_video_priority(&self.settings.video_codec_custom_priority);
+                                                                    let rows: Vec<AnyElement> = VideoCodec::ALL
+                                                                        .iter()
+                                                                        .map(|codec| {
+                                                                            let index = priority
+                                                                                .iter()
+                                                                                .position(|c| c == codec)
+                                                                                .unwrap_or(usize::MAX);
+                                                                            let enabled = index != usize::MAX;
+                                                                            let codec_id = format!("video-codec-priority-{}", codec.label());
+                                                                            let row_id = codec_id.clone();
+                                                                            let cb_id = codec_id.clone();
+                                                                            let target = codec;
+                                                                            codec_priority_row(
+                                                                                &*Box::leak(row_id.into_boxed_str()),
+                                                                                index > 0,
+                                                                                enabled && index + 1 < VideoCodec::ALL.len(),
+                                                                                Checkbox::new(&*Box::leak(cb_id.into_boxed_str()))
+                                                                                    .checked(enabled)
+                                                                                    .label(codec.label())
+                                                                                    .on_change(cx.listener(move |this, checked, window, cx| {
+                                                                                        this.toggle_video_codec(*target, *checked, window, cx);
+                                                                                    })),
+                                                                                cx.listener(move |this, _, window, cx| {
+                                                                                    this.move_video_codec(index, true, window, cx);
+                                                                                }),
+                                                                                cx.listener(move |this, _, window, cx| {
+                                                                                    this.move_video_codec(index, false, window, cx);
+                                                                                }),
+                                                                            )
+                                                                            .into_any_element()
+                                                                        })
+                                                                        .collect();
+                                                                    row.child(v_flex().w_full().gap_1().children(rows))
                                                                 },
                                                             ),
                                                     ))
@@ -1510,14 +1659,40 @@ impl Render for SettingsPage {
                                                             .when(
                                                                 AudioCodecPreset::from_index(self.settings.audio_codec_preset_index) == AudioCodecPreset::Custom,
                                                                 |row| {
-                                                                    row.child(
-                                                                        div().text_xs().child(
-                                                                            priority_label(
-                                                                                &decode_audio_priority(&self.settings.audio_codec_custom_priority),
-                                                                                AudioCodec::label,
-                                                                            ),
-                                                                        ),
-                                                                    )
+                                                                    let priority = decode_audio_priority(&self.settings.audio_codec_custom_priority);
+                                                                    let rows: Vec<AnyElement> = AudioCodec::ALL
+                                                                        .iter()
+                                                                        .map(|codec| {
+                                                                            let index = priority
+                                                                                .iter()
+                                                                                .position(|c| c == codec)
+                                                                                .unwrap_or(usize::MAX);
+                                                                            let enabled = index != usize::MAX;
+                                                                            let codec_id = format!("audio-codec-priority-{}", codec.label());
+                                                                            let row_id = codec_id.clone();
+                                                                            let cb_id = codec_id.clone();
+                                                                            let target = codec;
+                                                                            codec_priority_row(
+                                                                                &*Box::leak(row_id.into_boxed_str()),
+                                                                                index > 0,
+                                                                                enabled && index + 1 < AudioCodec::ALL.len(),
+                                                                                Checkbox::new(&*Box::leak(cb_id.into_boxed_str()))
+                                                                                    .checked(enabled)
+                                                                                    .label(codec.label())
+                                                                                    .on_change(cx.listener(move |this, checked, window, cx| {
+                                                                                        this.toggle_audio_codec(*target, *checked, window, cx);
+                                                                                    })),
+                                                                                cx.listener(move |this, _, window, cx| {
+                                                                                    this.move_audio_codec(index, true, window, cx);
+                                                                                }),
+                                                                                cx.listener(move |this, _, window, cx| {
+                                                                                    this.move_audio_codec(index, false, window, cx);
+                                                                                }),
+                                                                            )
+                                                                            .into_any_element()
+                                                                        })
+                                                                        .collect();
+                                                                    row.child(v_flex().w_full().gap_1().children(rows))
                                                                 },
                                                             ),
                                                     ))
@@ -1699,6 +1874,39 @@ fn selected_sound_index(selected: Option<&str>, options: &[SoundOption]) -> Opti
 
 fn section_title(title: &'static str) -> Div {
     div().text_sm().font_semibold().child(title)
+}
+
+/// カスタム優先順位の1行（チェックボックス・ラベル・上下ボタン）。
+#[allow(clippy::too_many_arguments)]
+fn codec_priority_row(
+    id: &'static str,
+    move_up: bool,
+    move_down: bool,
+    checked: impl IntoElement,
+    on_up: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_down: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap_2()
+        .child(checked)
+        .child(
+            Button::new(format!("{id}-up"))
+                .ghost()
+                .xsmall()
+                .icon(IconName::ChevronUp)
+                .disabled(!move_up)
+                .on_click(on_up),
+        )
+        .child(
+            Button::new(format!("{id}-down"))
+                .ghost()
+                .xsmall()
+                .icon(IconName::ChevronDown)
+                .disabled(!move_down)
+                .on_click(on_down),
+        )
 }
 
 fn download_default_row(label: &'static str, content: impl IntoElement) -> impl IntoElement {

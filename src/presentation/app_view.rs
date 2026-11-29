@@ -726,7 +726,11 @@ impl AppView {
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("映像コーデック"))
                                         .child(Select::new(&add_video_codec_select).w_full()),
-                                )
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_3()
                                 .child(
                                     v_flex()
                                         .flex_1()

@@ -868,15 +868,3 @@ impl AudioCodecPreset {
 }
 
 pub const DEFAULT_AUDIO_CODEC_PRIORITY: [AudioCodec; 7] = AudioCodec::ALL;
-
-/// 優先順位の配列を「a > b > c」形式で表示する。
-pub fn priority_label<T: Copy + PartialEq>(
-    priority: &[T],
-    label: impl Fn(T) -> &'static str,
-) -> String {
-    priority
-        .iter()
-        .map(|codec| label(*codec))
-        .collect::<Vec<_>>()
-        .join(" > ")
-}

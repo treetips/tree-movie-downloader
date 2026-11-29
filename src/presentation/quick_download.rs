@@ -790,7 +790,11 @@ impl QuickDownloadView {
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 ),
-                                        )
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_3()
                                         .child(
                                             v_flex()
                                                 .flex_1()
