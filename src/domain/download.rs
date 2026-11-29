@@ -412,6 +412,75 @@ pub fn display_url(url: &str) -> String {
         .to_string()
 }
 
+/// yt-dlp へ渡す URL を正規化する。
+///
+/// bilibili の URL に言語プレフィックスが付いていると、yt-dlp の抽出器に
+/// マッチせず generic 抽出器へフォールバックしてダウンロードに失敗する。
+/// 対象を bilibili.com に限定し、言語プレフィックスと追跡用パラメータを
+/// 除去する。視聴位置を指定する `p` / `t` は保持する。
+/// それ以外の URL はそのまま返す。
+pub fn yt_dlp_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    }) else {
+        return url.to_string();
+    };
+    let (authority, path_and_query) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host);
+    if !host.eq_ignore_ascii_case("bilibili.com") && !host.eq_ignore_ascii_case("www.bilibili.com")
+    {
+        return url.to_string();
+    }
+
+    let without_fragment = path_and_query.split('#').next().unwrap_or_default();
+    let (path, query) = without_fragment
+        .split_once('?')
+        .unwrap_or((without_fragment, ""));
+    let query = keep_bilibili_query(query);
+    let suffix = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    };
+    if path.is_empty() {
+        return format!("{scheme}://{authority}/{suffix}");
+    }
+    let path = strip_language_prefix(path);
+    format!("{scheme}://{authority}/{path}{suffix}")
+}
+
+/// 視聴位置を指定するパラメータだけを残す。
+fn keep_bilibili_query(query: &str) -> String {
+    query
+        .split('&')
+        .filter(|pair| {
+            let key = pair.split_once('=').map(|(key, _)| key).unwrap_or(pair);
+            key.eq_ignore_ascii_case("p") || key.eq_ignore_ascii_case("t")
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// パス先頭の言語プレフィックスを除去する。
+///
+/// `/ja/video/...` のような 2 文字の言語コードと、`/zh-Hans/video/...`
+/// のようにハイフン付きの言語タグを対象にする。動画 ID など、言語コードに
+/// 見えないパスは変更しない。
+fn strip_language_prefix(path: &str) -> &str {
+    let Some((prefix, rest)) = path.split_once('/') else {
+        return path;
+    };
+    let language = prefix.split('-').next().unwrap_or(prefix);
+    let is_language =
+        language.len() == 2 && language.bytes().all(|byte| byte.is_ascii_alphabetic());
+    if is_language && !rest.is_empty() {
+        rest
+    } else {
+        path
+    }
+}
+
 /// ログに出すための短いURL表記。
 pub fn compact_url(url: &str) -> String {
     let stripped = display_url(url);
@@ -428,4 +497,69 @@ pub(crate) fn nonempty_metadata(value: Option<&str>) -> Option<&str> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty() && *value != "NA")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_bilibili_urls_with_language_prefixes_and_queries() {
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/ja/video/BV1xx411c7mD?spm_id_from=333.1007"),
+            "https://www.bilibili.com/video/BV1xx411c7mD"
+        );
+        assert_eq!(
+            yt_dlp_url("https://bilibili.com/zh-Hans/video/BV1xx411c7mD#reply"),
+            "https://bilibili.com/video/BV1xx411c7mD"
+        );
+        assert_eq!(
+            yt_dlp_url("http://www.bilibili.com/en/video/BV1xx411c7mD"),
+            "http://www.bilibili.com/video/BV1xx411c7mD"
+        );
+        assert_eq!(
+            yt_dlp_url("HTTPS://WWW.BILIBILI.COM/ja/video/BV1xx411c7mD?spm_id_from=1"),
+            "HTTPS://WWW.BILIBILI.COM/video/BV1xx411c7mD"
+        );
+    }
+
+    #[test]
+    fn keeps_bilibili_viewing_position_parameters() {
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/ja/video/BV1xx411c7mD?p=2&spm_id_from=333&t=30"),
+            "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=30"
+        );
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/video/BV1xx411c7mD?t=60#reply"),
+            "https://www.bilibili.com/video/BV1xx411c7mD?t=60"
+        );
+    }
+
+    #[test]
+    fn leaves_bilibili_urls_without_prefix_unchanged() {
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/video/BV1xx411c7mD"),
+            "https://www.bilibili.com/video/BV1xx411c7mD"
+        );
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/"),
+            "https://www.bilibili.com/"
+        );
+        assert_eq!(
+            yt_dlp_url("https://www.bilibili.com/BV1xx411c7mD"),
+            "https://www.bilibili.com/BV1xx411c7mD"
+        );
+    }
+
+    #[test]
+    fn leaves_non_bilibili_urls_unchanged() {
+        for url in [
+            "https://www.youtube.com/watch?v=OHuNxItVx_A&list=PL1",
+            "https://example.com/ja/video/123?spm_id_from=1",
+            "https://bilibili.example.com/ja/video/BV1",
+            "not-a-url",
+        ] {
+            assert_eq!(yt_dlp_url(url), url);
+        }
+    }
 }
