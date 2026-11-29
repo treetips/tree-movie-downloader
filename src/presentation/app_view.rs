@@ -717,7 +717,7 @@ impl AppView {
                                 .gap_3()
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .w(px(220.))
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("映像コンテナ"))
@@ -740,7 +740,7 @@ impl AppView {
                                 )
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .w(px(220.))
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("映像コーデック"))
@@ -767,7 +767,7 @@ impl AppView {
                                 .gap_3()
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .w(px(220.))
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("音声コンテナ"))
@@ -790,7 +790,7 @@ impl AppView {
                                 )
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .w(px(220.))
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("音声コーデック"))
