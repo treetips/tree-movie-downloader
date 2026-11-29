@@ -216,8 +216,10 @@ pub struct DownloadSettings {
     audio: AudioQuality,
     container: Container,
     video_codec: VideoCodec,
+    video_codec_priority: [VideoCodec; 7],
     audio_container: Container,
     audio_codec: AudioCodec,
+    audio_codec_priority: [AudioCodec; 7],
     retries: usize,
 }
 
@@ -228,8 +230,10 @@ impl Default for DownloadSettings {
             audio: DEFAULT_AUDIO,
             container: DEFAULT_CONTAINER,
             video_codec: DEFAULT_VIDEO_CODEC,
+            video_codec_priority: DEFAULT_VIDEO_CODEC_PRIORITY,
             audio_container: DEFAULT_AUDIO_CONTAINER,
             audio_codec: DEFAULT_AUDIO_CODEC,
+            audio_codec_priority: DEFAULT_AUDIO_CODEC_PRIORITY,
             retries: 3,
         }
     }
@@ -268,6 +272,15 @@ impl DownloadSettings {
         self.video_codec = video_codec;
     }
 
+    pub fn video_codec_priority(&self) -> &[VideoCodec; 7] {
+        &self.video_codec_priority
+    }
+
+    pub fn set_video_codec_priority(&mut self, priority: [VideoCodec; 7]) {
+        self.video_codec_priority = priority;
+        self.video_codec = priority[0];
+    }
+
     pub fn audio_container(&self) -> Container {
         self.audio_container
     }
@@ -282,6 +295,15 @@ impl DownloadSettings {
 
     pub fn set_audio_codec(&mut self, audio_codec: AudioCodec) {
         self.audio_codec = audio_codec;
+    }
+
+    pub fn audio_codec_priority(&self) -> &[AudioCodec; 7] {
+        &self.audio_codec_priority
+    }
+
+    pub fn set_audio_codec_priority(&mut self, priority: [AudioCodec; 7]) {
+        self.audio_codec_priority = priority;
+        self.audio_codec = priority[0];
     }
 
     pub fn retries(&self) -> usize {
@@ -675,3 +697,186 @@ impl AudioCodec {
 }
 
 pub const DEFAULT_AUDIO_CODEC: AudioCodec = AudioCodec::Aac;
+
+/// 映像コーデックの優先順位プリセット。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodecPreset {
+    Balanced,
+    Compatibility,
+    Compression,
+    Custom,
+}
+
+impl VideoCodecPreset {
+    pub const ALL: [Self; 4] = [
+        Self::Balanced,
+        Self::Compatibility,
+        Self::Compression,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "バランス",
+            Self::Compatibility => "互換性優先",
+            Self::Compression => "圧縮率優先",
+            Self::Custom => "カスタム",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Balanced => "容量と互換性のバランス。av1 > vp9 > h264 > h265",
+            Self::Compatibility => "古い端末や編集ソフト向け。h264 > h265 > vp9 > av1",
+            Self::Compression => "容量を小さくしたい。av1 > vp9 > h265 > h264",
+            Self::Custom => "優先順位を自由に並べ替えます",
+        }
+    }
+
+    pub fn priority(self) -> [VideoCodec; 7] {
+        match self {
+            Self::Balanced => [
+                VideoCodec::Av1,
+                VideoCodec::Vp9,
+                VideoCodec::H264,
+                VideoCodec::H265,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Compatibility => [
+                VideoCodec::H264,
+                VideoCodec::H265,
+                VideoCodec::Vp9,
+                VideoCodec::Av1,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Compression => [
+                VideoCodec::Av1,
+                VideoCodec::Vp9,
+                VideoCodec::H265,
+                VideoCodec::H264,
+                VideoCodec::Vp8,
+                VideoCodec::Theora,
+                VideoCodec::Mpeg4,
+            ],
+            Self::Custom => DEFAULT_VIDEO_CODEC_PRIORITY,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
+    }
+}
+
+pub const DEFAULT_VIDEO_CODEC_PRIORITY: [VideoCodec; 7] = VideoCodec::ALL;
+
+/// 音声コーデックの優先順位プリセット。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodecPreset {
+    Balanced,
+    Compatibility,
+    HighQuality,
+    Compression,
+    Custom,
+}
+
+impl AudioCodecPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Balanced,
+        Self::Compatibility,
+        Self::HighQuality,
+        Self::Compression,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "バランス",
+            Self::Compatibility => "互換性優先",
+            Self::HighQuality => "高音質優先",
+            Self::Compression => "圧縮率優先",
+            Self::Custom => "カスタム",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Balanced => "通常利用。aac > opus > mp3 > vorbis > flac",
+            Self::Compatibility => "再生環境を選ばない。aac > mp3 > ac3 > opus > vorbis > flac",
+            Self::HighQuality => "可逆・高音質。flac > alac > opus > aac > mp3",
+            Self::Compression => "容量を小さくしたい。opus > aac > mp3 > vorbis > flac",
+            Self::Custom => "優先順位を自由に並べ替えます",
+        }
+    }
+
+    pub fn priority(self) -> [AudioCodec; 7] {
+        match self {
+            Self::Balanced => [
+                AudioCodec::Aac,
+                AudioCodec::Opus,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Ac3,
+            ],
+            Self::Compatibility => [
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Ac3,
+                AudioCodec::Opus,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+            ],
+            Self::HighQuality => [
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Opus,
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Ac3,
+            ],
+            Self::Compression => [
+                AudioCodec::Opus,
+                AudioCodec::Aac,
+                AudioCodec::Mp3,
+                AudioCodec::Vorbis,
+                AudioCodec::Flac,
+                AudioCodec::Alac,
+                AudioCodec::Ac3,
+            ],
+            Self::Custom => DEFAULT_AUDIO_CODEC_PRIORITY,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Balanced)
+    }
+}
+
+pub const DEFAULT_AUDIO_CODEC_PRIORITY: [AudioCodec; 7] = AudioCodec::ALL;
+
+/// 優先順位の配列を「a > b > c」形式で表示する。
+pub fn priority_label<T: Copy + PartialEq>(
+    priority: &[T],
+    label: impl Fn(T) -> &'static str,
+) -> String {
+    priority
+        .iter()
+        .map(|codec| label(*codec))
+        .collect::<Vec<_>>()
+        .join(" > ")
+}

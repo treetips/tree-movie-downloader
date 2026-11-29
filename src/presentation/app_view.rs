@@ -701,12 +701,16 @@ impl AppView {
                                 .gap_3()
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .w(px(180.))
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("画質"))
                                         .child(Select::new(&add_quality_select).w_full()),
-                                )
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_3()
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -858,8 +862,20 @@ impl AppView {
                                             audio,
                                             video_container,
                                             video_codec,
+                                            *confirm_view
+                                                .read(cx)
+                                                .queue
+                                                .read(cx)
+                                                .settings()
+                                                .video_codec_priority(),
                                             audio_container,
                                             audio_codec,
+                                            *confirm_view
+                                                .read(cx)
+                                                .queue
+                                                .read(cx)
+                                                .settings()
+                                                .audio_codec_priority(),
                                             &destination,
                                         );
                                         if added > 0 {

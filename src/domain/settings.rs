@@ -296,6 +296,14 @@ fn default_audio_codec_index() -> usize {
     DEFAULT_AUDIO_CODEC.index()
 }
 
+fn default_video_codec_priority() -> Vec<usize> {
+    (0..7).collect()
+}
+
+fn default_audio_codec_priority() -> Vec<usize> {
+    (0..7).collect()
+}
+
 /// 設定ファイル。存在しない、または壊れている場合は既定値を使う。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -325,10 +333,18 @@ pub struct AppSettings {
     pub container_index: usize,
     #[serde(default = "default_video_codec_index")]
     pub video_codec_index: usize,
+    #[serde(default)]
+    pub video_codec_preset_index: usize,
+    #[serde(default = "default_video_codec_priority")]
+    pub video_codec_custom_priority: Vec<usize>,
     #[serde(default = "default_audio_container_index")]
     pub audio_container_index: usize,
     #[serde(default = "default_audio_codec_index")]
     pub audio_codec_index: usize,
+    #[serde(default)]
+    pub audio_codec_preset_index: usize,
+    #[serde(default = "default_audio_codec_priority")]
+    pub audio_codec_custom_priority: Vec<usize>,
     pub retries: usize,
     pub cookies_from_browser: CookieBrowser,
 }
@@ -356,8 +372,12 @@ impl Default for AppSettings {
             audio_index: default_audio_index(),
             container_index: default_container_index(),
             video_codec_index: default_video_codec_index(),
+            video_codec_preset_index: 0,
+            video_codec_custom_priority: default_video_codec_priority(),
             audio_container_index: default_audio_container_index(),
             audio_codec_index: default_audio_codec_index(),
+            audio_codec_preset_index: 0,
+            audio_codec_custom_priority: default_audio_codec_priority(),
             retries: 3,
             cookies_from_browser: CookieBrowser::None,
         }

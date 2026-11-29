@@ -4,7 +4,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::application::download::queue::Queue;
-use crate::domain::download::{AudioCodec, AudioQuality, Container, Quality, VideoCodec};
+use crate::domain::download::{
+    AudioCodec, AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO_CODEC_PRIORITY,
+    DEFAULT_VIDEO_CODEC_PRIORITY, Quality, VideoCodec, VideoCodecPreset,
+};
 use crate::domain::settings::{AppSettings, WallpaperSource};
 
 #[derive(Clone, Debug)]
@@ -59,9 +62,61 @@ pub fn apply_download_settings(queue: &mut Queue, settings: &AppSettings) {
     queue.set_audio(AudioQuality::from_index(settings.audio_index));
     queue.set_container(Container::from_index(settings.container_index));
     queue.set_video_codec(VideoCodec::from_index(settings.video_codec_index));
+    let video_preset = VideoCodecPreset::from_index(settings.video_codec_preset_index);
+    let video_priority = if video_preset == VideoCodecPreset::Custom {
+        decode_video_priority(&settings.video_codec_custom_priority)
+    } else {
+        video_preset.priority()
+    };
+    queue.set_video_codec_priority(video_priority);
     queue.set_audio_container(Container::from_index(settings.audio_container_index));
     queue.set_audio_codec(AudioCodec::from_index(settings.audio_codec_index));
+    let audio_preset = AudioCodecPreset::from_index(settings.audio_codec_preset_index);
+    let audio_priority = if audio_preset == AudioCodecPreset::Custom {
+        decode_audio_priority(&settings.audio_codec_custom_priority)
+    } else {
+        audio_preset.priority()
+    };
+    queue.set_audio_codec_priority(audio_priority);
     queue.set_retries(settings.retries);
+}
+
+pub(crate) fn decode_video_priority(indices: &[usize]) -> [VideoCodec; 7] {
+    let mut priority = DEFAULT_VIDEO_CODEC_PRIORITY;
+    let mut seen = Vec::new();
+    for index in indices {
+        if let Some(codec) = VideoCodec::ALL.get(*index)
+            && !seen.contains(codec)
+        {
+            seen.push(*codec);
+        }
+    }
+    for codec in DEFAULT_VIDEO_CODEC_PRIORITY {
+        if !seen.contains(&codec) {
+            seen.push(codec);
+        }
+    }
+    priority.copy_from_slice(&seen[..7]);
+    priority
+}
+
+pub(crate) fn decode_audio_priority(indices: &[usize]) -> [AudioCodec; 7] {
+    let mut priority = DEFAULT_AUDIO_CODEC_PRIORITY;
+    let mut seen = Vec::new();
+    for index in indices {
+        if let Some(codec) = AudioCodec::ALL.get(*index)
+            && !seen.contains(codec)
+        {
+            seen.push(*codec);
+        }
+    }
+    for codec in DEFAULT_AUDIO_CODEC_PRIORITY {
+        if !seen.contains(&codec) {
+            seen.push(codec);
+        }
+    }
+    priority.copy_from_slice(&seen[..7]);
+    priority
 }
 
 pub fn normalize_destinations(text: &str, default: &str) -> Vec<String> {

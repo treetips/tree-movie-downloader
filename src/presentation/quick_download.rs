@@ -202,12 +202,6 @@ impl QuickDownloadView {
                 QueueEvent::ContainerDefaultChanged(container) => {
                     this.sync_container_default(*container, window, cx);
                 }
-                QueueEvent::AudioContainerDefaultChanged(container) => {
-                    let _ = container;
-                }
-                QueueEvent::AudioCodecDefaultChanged(codec) => {
-                    let _ = codec;
-                }
                 QueueEvent::Changed => this.sync_download_defaults(window, cx),
             },
         );
@@ -440,8 +434,10 @@ impl QuickDownloadView {
                     audio,
                     container,
                     video_codec,
+                    *settings.video_codec_priority(),
                     audio_container,
                     audio_codec,
+                    *settings.audio_codec_priority(),
                     &destination,
                 )?,
             };
@@ -743,77 +739,85 @@ impl QuickDownloadView {
                     )
                     .when(details_open, |this| {
                         this.child(
-                            h_flex()
+                            v_flex()
                                 .w_full()
                                 .gap_3()
                                 .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("画質"))
+                                    h_flex()
+                                        .gap_3()
                                         .child(
-                                            Select::new(&self.quality)
-                                                .id("quick-quality")
-                                                .accessibility_label("画質")
+                                            v_flex()
                                                 .w_full()
-                                                .disabled(settings_disabled),
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("画質"))
+                                                .child(
+                                                    Select::new(&self.quality)
+                                                        .id("quick-quality")
+                                                        .accessibility_label("画質")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
                                         ),
                                 )
                                 .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("映像コンテナ"))
+                                    h_flex()
+                                        .gap_3()
                                         .child(
-                                            Select::new(&self.container)
-                                                .id("quick-container")
-                                                .accessibility_label("映像コンテナ")
-                                                .w_full()
-                                                .disabled(settings_disabled),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("映像コーデック"))
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("映像コンテナ"))
+                                                .child(
+                                                    Select::new(&self.container)
+                                                        .id("quick-container")
+                                                        .accessibility_label("映像コンテナ")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
+                                        )
                                         .child(
-                                            Select::new(&self.video_codec)
-                                                .id("quick-video-codec")
-                                                .accessibility_label("映像コーデック")
-                                                .w_full()
-                                                .disabled(settings_disabled),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("映像コーデック"))
+                                                .child(
+                                                    Select::new(&self.video_codec)
+                                                        .id("quick-video-codec")
+                                                        .accessibility_label("映像コーデック")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
+                                        )
                                         .child(
-                                            Select::new(&self.audio_container)
-                                                .id("quick-audio-container")
-                                                .accessibility_label("音声コンテナ")
-                                                .w_full()
-                                                .disabled(settings_disabled),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(div().text_xs().font_medium().child("音声コーデック"))
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                                .child(
+                                                    Select::new(&self.audio_container)
+                                                        .id("quick-audio-container")
+                                                        .accessibility_label("音声コンテナ")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
+                                        )
                                         .child(
-                                            Select::new(&self.audio_codec)
-                                                .id("quick-audio-codec")
-                                                .accessibility_label("音声コーデック")
-                                                .w_full()
-                                                .disabled(settings_disabled),
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(div().text_xs().font_medium().child("音声コーデック"))
+                                                .child(
+                                                    Select::new(&self.audio_codec)
+                                                        .id("quick-audio-codec")
+                                                        .accessibility_label("音声コーデック")
+                                                        .w_full()
+                                                        .disabled(settings_disabled),
+                                                ),
                                         ),
                                 ),
                         )
