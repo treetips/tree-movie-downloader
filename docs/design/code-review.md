@@ -8,8 +8,10 @@
 ## 運用
 
 - 疎通確認: `ocr llm test`
-- 実行: `ocr review`（ワークスペース）、`ocr review --from main --to <branch>`（ブランチ区間）
-  重要な内容の際は `--effort high`、モデルを上げるときは `ocr config set model deepseek-v4-pro`。
+- 実行: `scripts/ocr-review` 経由で `ocr review` 相当を実行する（ワークスペース、または `--from main --to <branch>` のブランチ区間）。
+  重要な内容の際は `--effort high` を付ける。
+- モデルは OpenCode Go のカタログに含まれる無料モデルを優先し、利用可能なものを順に探して使う。
+  推論量は `reasoning_effort: low` に固定する。詳細は [ADR 0033](../adr/0001-1000/0033-use-free-opencode-go-models-with-low-reasoning-for-code-review.md) を参照する。
 - レビュー対象はRust関連のみで、`.md` 等のドキュメントは不要。
   - `ocr` はMarkdownをレビューしない（`unsupported_ext`）。ドキュメントだけの変更では指摘が0件になる。
 - レビューはPR作成前に実行する。
