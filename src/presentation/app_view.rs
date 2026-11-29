@@ -729,7 +729,22 @@ impl AppView {
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("映像コーデック"))
-                                        .child(Select::new(&add_video_codec_select).w_full()),
+                                        .child(Select::new(&add_video_codec_select).w_full())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(dialog_cx.theme().muted_foreground)
+                                                .child(
+                                                    VideoCodecPreset::from_index(
+                                                        add_video_codec_select
+                                                            .read(dialog_cx)
+                                                            .selected_index(dialog_cx)
+                                                            .map(|index| index.row)
+                                                            .unwrap_or(0),
+                                                    )
+                                                    .description(),
+                                                ),
+                                        ),
                                 ),
                         )
                         .child(
@@ -749,7 +764,22 @@ impl AppView {
                                         .min_w_0()
                                         .gap_1()
                                         .child(div().text_xs().font_medium().child("音声コーデック"))
-                                        .child(Select::new(&add_audio_codec_select).w_full()),
+                                        .child(Select::new(&add_audio_codec_select).w_full())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(dialog_cx.theme().muted_foreground)
+                                                .child(
+                                                    AudioCodecPreset::from_index(
+                                                        add_audio_codec_select
+                                                            .read(dialog_cx)
+                                                            .selected_index(dialog_cx)
+                                                            .map(|index| index.row)
+                                                            .unwrap_or(0),
+                                                    )
+                                                    .description(),
+                                                ),
+                                        ),
                                 ),
                         )
                         .child(

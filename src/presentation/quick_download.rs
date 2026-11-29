@@ -802,6 +802,21 @@ impl QuickDownloadView {
                                                         .accessibility_label("映像コーデック")
                                                         .w_full()
                                                         .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            VideoCodecPreset::from_index(
+                                                                self.video_codec
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0),
+                                                            )
+                                                            .description(),
+                                                        ),
                                                 ),
                                         ),
                                 )
@@ -834,6 +849,21 @@ impl QuickDownloadView {
                                                         .accessibility_label("音声コーデック")
                                                         .w_full()
                                                         .disabled(settings_disabled),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(
+                                                            AudioCodecPreset::from_index(
+                                                                self.audio_codec
+                                                                    .read(cx)
+                                                                    .selected_index(cx)
+                                                                    .map(|index| index.row)
+                                                                    .unwrap_or(0),
+                                                            )
+                                                            .description(),
+                                                        ),
                                                 ),
                                         ),
                                 ),
