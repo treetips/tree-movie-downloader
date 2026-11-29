@@ -37,7 +37,7 @@ use crate::application::wallpaper::WallpaperDecoder;
 use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
 use crate::domain::download::{
     AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
-    Quality, VideoCodecPreset, container_index,
+    Quality, VideoCodecPreset, audio_priority_label, container_index, video_priority_label,
 };
 use crate::domain::settings::WallpaperSource;
 use crate::presentation::app_view_model::{AppViewModel, Page};
@@ -725,6 +725,7 @@ impl AppView {
                                         .child(
                                             div()
                                                 .text_xs()
+                                                .h(px(32.))
                                                 .text_color(dialog_cx.theme().muted_foreground)
                                                 .child(
                                                     Container::VIDEO[
@@ -746,19 +747,29 @@ impl AppView {
                                         .child(div().text_xs().font_medium().child("映像コーデック"))
                                         .child(Select::new(&add_video_codec_select).w_full())
                                         .child(
-                                            div()
+                                            v_flex()
                                                 .text_xs()
+                                                .h(px(32.))
+                                                .gap_0()
                                                 .text_color(dialog_cx.theme().muted_foreground)
-                                                .child(
-                                                    VideoCodecPreset::from_index(
-                                                        add_video_codec_select
-                                                            .read(dialog_cx)
-                                                            .selected_index(dialog_cx)
-                                                            .map(|index| index.row)
-                                                            .unwrap_or(0),
-                                                    )
-                                                    .description(),
-                                                ),
+                                                .child({
+                                                    let index = add_video_codec_select
+                                                        .read(dialog_cx)
+                                                        .selected_index(dialog_cx)
+                                                        .map(|index| index.row)
+                                                        .unwrap_or(0);
+                                                    div().child(VideoCodecPreset::from_index(index).description())
+                                                })
+                                                .child({
+                                                    let index = add_video_codec_select
+                                                        .read(dialog_cx)
+                                                        .selected_index(dialog_cx)
+                                                        .map(|index| index.row)
+                                                        .unwrap_or(0);
+                                                    div().child(video_priority_label(
+                                                        &VideoCodecPreset::from_index(index).priority(),
+                                                    ))
+                                                }),
                                         ),
                                 ),
                         )
@@ -775,6 +786,7 @@ impl AppView {
                                         .child(
                                             div()
                                                 .text_xs()
+                                                .h(px(32.))
                                                 .text_color(dialog_cx.theme().muted_foreground)
                                                 .child(
                                                     Container::AUDIO[
@@ -796,19 +808,29 @@ impl AppView {
                                         .child(div().text_xs().font_medium().child("音声コーデック"))
                                         .child(Select::new(&add_audio_codec_select).w_full())
                                         .child(
-                                            div()
+                                            v_flex()
                                                 .text_xs()
+                                                .h(px(32.))
+                                                .gap_0()
                                                 .text_color(dialog_cx.theme().muted_foreground)
-                                                .child(
-                                                    AudioCodecPreset::from_index(
-                                                        add_audio_codec_select
-                                                            .read(dialog_cx)
-                                                            .selected_index(dialog_cx)
-                                                            .map(|index| index.row)
-                                                            .unwrap_or(0),
-                                                    )
-                                                    .description(),
-                                                ),
+                                                .child({
+                                                    let index = add_audio_codec_select
+                                                        .read(dialog_cx)
+                                                        .selected_index(dialog_cx)
+                                                        .map(|index| index.row)
+                                                        .unwrap_or(0);
+                                                    div().child(AudioCodecPreset::from_index(index).description())
+                                                })
+                                                .child({
+                                                    let index = add_audio_codec_select
+                                                        .read(dialog_cx)
+                                                        .selected_index(dialog_cx)
+                                                        .map(|index| index.row)
+                                                        .unwrap_or(0);
+                                                    div().child(audio_priority_label(
+                                                        &AudioCodecPreset::from_index(index).priority(),
+                                                    ))
+                                                }),
                                         ),
                                 ),
                         )

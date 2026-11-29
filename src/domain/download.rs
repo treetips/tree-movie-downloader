@@ -942,3 +942,21 @@ impl AudioCodecPreset {
 }
 
 pub const DEFAULT_AUDIO_CODEC_PRIORITY: [AudioCodec; 7] = AudioCodec::ALL;
+
+/// コーデック優先順位を「a > b > c」形式で表示する（先頭4件）。
+pub fn video_priority_label(priority: &[VideoCodec; 7]) -> String {
+    priority[..4]
+        .iter()
+        .map(|codec| codec.label())
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+/// 音声コーデック優先順位を「a > b > c」形式で表示する（先頭4件）。
+pub fn audio_priority_label(priority: &[AudioCodec; 7]) -> String {
+    priority[..4]
+        .iter()
+        .map(|codec| codec.label())
+        .collect::<Vec<_>>()
+        .join(" > ")
+}

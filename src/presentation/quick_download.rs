@@ -22,7 +22,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div};
+use gpui_kit::{
+    Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div, px,
+};
 
 use crate::application::download::queue::QueueItem;
 use crate::application::download::quick::{
@@ -33,8 +35,8 @@ use crate::application::files::FileLauncher;
 use crate::application::settings::{resolve_audio_priority, resolve_video_priority};
 use crate::domain::download::{
     AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER,
-    DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset, compact_url,
-    container_index, resolve_container,
+    DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset,
+    audio_priority_label, compact_url, container_index, resolve_container, video_priority_label,
 };
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
@@ -792,6 +794,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
+                                                        .h(px(32.))
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::VIDEO[
@@ -819,19 +822,35 @@ impl QuickDownloadView {
                                                         .disabled(settings_disabled),
                                                 )
                                                 .child(
-                                                    div()
+                                                    v_flex()
                                                         .text_xs()
+                                                        .h(px(32.))
+                                                        .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
-                                                        .child(
-                                                            VideoCodecPreset::from_index(
-                                                                self.video_codec
-                                                                    .read(cx)
-                                                                    .selected_index(cx)
-                                                                    .map(|index| index.row)
-                                                                    .unwrap_or(0),
+                                                        .child({
+                                                            let index = self
+                                                                .video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(
+                                                                VideoCodecPreset::from_index(index)
+                                                                    .description(),
                                                             )
-                                                            .description(),
-                                                        ),
+                                                        })
+                                                        .child({
+                                                            let index = self
+                                                                .video_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(video_priority_label(
+                                                                &VideoCodecPreset::from_index(index)
+                                                                    .priority(),
+                                                            ))
+                                                        }),
                                                 ),
                                         ),
                                 )
@@ -854,6 +873,7 @@ impl QuickDownloadView {
                                                 .child(
                                                     div()
                                                         .text_xs()
+                                                        .h(px(32.))
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(
                                                             Container::AUDIO[
@@ -881,19 +901,35 @@ impl QuickDownloadView {
                                                         .disabled(settings_disabled),
                                                 )
                                                 .child(
-                                                    div()
+                                                    v_flex()
                                                         .text_xs()
+                                                        .h(px(32.))
+                                                        .gap_0()
                                                         .text_color(cx.theme().muted_foreground)
-                                                        .child(
-                                                            AudioCodecPreset::from_index(
-                                                                self.audio_codec
-                                                                    .read(cx)
-                                                                    .selected_index(cx)
-                                                                    .map(|index| index.row)
-                                                                    .unwrap_or(0),
+                                                        .child({
+                                                            let index = self
+                                                                .audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(
+                                                                AudioCodecPreset::from_index(index)
+                                                                    .description(),
                                                             )
-                                                            .description(),
-                                                        ),
+                                                        })
+                                                        .child({
+                                                            let index = self
+                                                                .audio_codec
+                                                                .read(cx)
+                                                                .selected_index(cx)
+                                                                .map(|index| index.row)
+                                                                .unwrap_or(0);
+                                                            div().child(audio_priority_label(
+                                                                &AudioCodecPreset::from_index(index)
+                                                                    .priority(),
+                                                            ))
+                                                        }),
                                                 ),
                                         ),
                                 ),
