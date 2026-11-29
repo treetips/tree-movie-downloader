@@ -22,9 +22,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div, px,
-};
+use gpui_kit::{Context, Entity, EventEmitter, Render, SharedString, Subscription, Window, div};
 
 use crate::application::download::queue::QueueItem;
 use crate::application::download::quick::{
@@ -780,7 +778,7 @@ impl QuickDownloadView {
                                         .gap_3()
                                         .child(
                                             v_flex()
-                                                .w(px(220.))
+                                                .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コンテナ"))
@@ -809,7 +807,7 @@ impl QuickDownloadView {
                                         )
                                         .child(
                                             v_flex()
-                                                .w(px(220.))
+                                                .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("映像コーデック"))
@@ -842,7 +840,7 @@ impl QuickDownloadView {
                                         .gap_3()
                                         .child(
                                             v_flex()
-                                                .w(px(220.))
+                                                .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コンテナ"))
@@ -871,7 +869,7 @@ impl QuickDownloadView {
                                         )
                                         .child(
                                             v_flex()
-                                                .w(px(220.))
+                                                .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
                                                 .child(div().text_xs().font_medium().child("音声コーデック"))
