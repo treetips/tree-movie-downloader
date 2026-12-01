@@ -67,6 +67,7 @@ pub struct QueueItem {
     attempts: usize,
     error: Option<Arc<str>>,
     output_path: Option<Arc<str>>,
+    partial_path: Option<Arc<str>>,
     title: Option<Arc<str>>,
     thumbnail_url: Option<Arc<str>>,
     single_item: bool,
@@ -110,6 +111,7 @@ impl QueueItem {
             attempts: 0,
             error: None,
             output_path: None,
+            partial_path: None,
             title: None,
             thumbnail_url: None,
             single_item: false,
@@ -925,6 +927,7 @@ impl Queue {
     ///
     /// サイトごとに同時取得は1件までとし、サイトが異なれば同時に取得できる。
     /// 戻り値は、開始後に取得中の項目があるかどうか。
+    #[cfg(test)]
     pub fn set_running(&mut self, running: bool) -> bool {
         if running {
             let mut started = false;
@@ -1225,12 +1228,16 @@ impl Queue {
 
     fn take_at(&mut self, index: usize) -> QueueItem {
         let item = &mut self.items[index];
+        let resuming = item.status == ItemStatus::Paused;
         item.status = ItemStatus::Downloading;
-        item.progress = 0.0;
         item.error = None;
         item.eta = None;
-        item.downloaded = UNKNOWN_PROGRESS.into();
-        item.total = UNKNOWN_PROGRESS.into();
+        if !resuming {
+            item.progress = 0.0;
+            item.downloaded = UNKNOWN_PROGRESS.into();
+            item.total = UNKNOWN_PROGRESS.into();
+            item.partial_path = None;
+        }
         item.clear_result_metadata();
         let url = compact_url(&item.url);
         let item = item.clone();
@@ -1240,6 +1247,26 @@ impl Queue {
             format!("{url} の取得を開始しました"),
         );
         item
+    }
+
+    /// 実行中プロセスを持たない取得中の項目だけを一時停止にする。
+    ///
+    /// 停止要求済みでプロセスが残っているサイトの項目は、停止イベントが届いた時点で
+    /// 一時停止になる。ここで先に一時停止にすると、再開操作が実行中のプロセスと
+    /// 競合するため対象にしない。
+    pub fn pause_without_active_sites(&mut self, active_sites: &[Site]) -> usize {
+        let mut paused = 0;
+        for item in &mut self.items {
+            if item.status == ItemStatus::Downloading && !active_sites.contains(&item.site) {
+                item.status = ItemStatus::Paused;
+                item.eta = None;
+                paused += 1;
+            }
+        }
+        if paused > 0 {
+            self.push_log(LogLevel::Info, "キューを一時停止しました");
+        }
+        paused
     }
 
     pub fn pause_site(&mut self, site: Site) {
@@ -1258,12 +1285,14 @@ impl Queue {
         downloaded: Arc<str>,
         total: Arc<str>,
         eta: Option<Arc<str>>,
+        partial_path: Option<Arc<str>>,
     ) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.progress = progress.clamp(0.0, 100.0);
             item.downloaded = downloaded;
             item.total = total;
             item.eta = eta;
+            item.partial_path = partial_path;
         }
     }
 
@@ -1286,6 +1315,7 @@ impl Queue {
             }
             item.error = None;
             item.output_path = path.map(Into::into);
+            item.partial_path = None;
             let site = item.site;
             let url = compact_url(&item.url);
             item.downloaded = item.downloaded.clone();
@@ -1451,6 +1481,7 @@ impl Queue {
         item.eta = None;
         item.error = None;
         item.output_path = Some(path.into());
+        item.partial_path = None;
         if item.title.is_none() {
             item.title = Path::new(path)
                 .file_stem()
@@ -1476,6 +1507,19 @@ impl Queue {
                 format!("[{}] をキューから削除しました", compact_url(&item.url)),
             );
         }
+    }
+
+    /// 項目をキャンセルしてキューから削除する。残っていれば部分ファイルのパスを返す。
+    pub fn cancel(&mut self, id: u64) -> Option<String> {
+        let index = self.items.iter().position(|item| item.id == id)?;
+        let item = self.items.remove(index);
+        let partial_path = item.partial_path.as_ref().map(|path| path.to_string());
+        self.push_log_for_site(
+            item.site,
+            LogLevel::Info,
+            format!("[{}] をキャンセルしました", compact_url(&item.url)),
+        );
+        partial_path
     }
 
     pub fn clear(&mut self) {
@@ -2510,6 +2554,81 @@ mod tests {
                 .items()
                 .iter()
                 .any(|item| item.status() == ItemStatus::Paused)
+        );
+    }
+
+    #[test]
+    fn resuming_a_paused_item_keeps_progress_and_partial_path() {
+        let mut model = Queue::demo(default_downloads_dir());
+        model.add_urls_with(
+            "https://www.youtube.com/watch?v=resume-test",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            &default_downloads_dir(),
+        );
+        let id = model.items().last().unwrap().id();
+        assert!(model.set_running(true));
+        model.set_item_progress(
+            id,
+            42.0,
+            "42 MB".into(),
+            "100 MB".into(),
+            None,
+            Some("/tmp/resume-test.part".into()),
+        );
+        model.pause_item(id);
+
+        let started = model
+            .take_item_for_site(Site::YouTube, id)
+            .expect("resume the paused item");
+
+        assert_eq!(started.status(), ItemStatus::Downloading);
+        assert_eq!(started.progress, 42.0);
+        assert_eq!(&*started.downloaded, "42 MB");
+        assert_eq!(&*started.total, "100 MB");
+        assert_eq!(
+            started.partial_path.as_deref(),
+            Some("/tmp/resume-test.part")
+        );
+    }
+
+    #[test]
+    fn pausing_without_active_sites_keeps_sites_with_processes_running() {
+        let mut model = Queue::demo(default_downloads_dir());
+        model.add_urls_with(
+            "https://www.youtube.com/watch?v=active
+https://x.com/user/status/1",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            &default_downloads_dir(),
+        );
+        assert!(model.set_running(true));
+
+        let paused = model.pause_without_active_sites(&[Site::YouTube]);
+
+        assert_eq!(paused, 1);
+        assert!(
+            model.items().iter().any(
+                |item| item.site() == Site::YouTube && item.status() == ItemStatus::Downloading
+            )
+        );
+        assert!(
+            model
+                .items()
+                .iter()
+                .any(|item| item.site() == Site::X && item.status() == ItemStatus::Paused)
         );
     }
 }

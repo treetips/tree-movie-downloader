@@ -28,7 +28,8 @@ use gpui_kit::{
 
 use crate::application::download::queue::QueueItem;
 use crate::application::download::quick::{
-    QuickAction, action as quick_action, redownload_id, requires_authentication, status_label,
+    QuickAction, action as quick_action, cancel_visible as quick_cancel_visible, redownload_id,
+    requires_authentication, status_label,
 };
 use crate::application::download::quick_url::{QuickUrlError, validate_quick_url};
 use crate::application::files::FileLauncher;
@@ -182,7 +183,15 @@ impl QuickDownloadView {
             )
         });
 
-        let queue_subscription = cx.observe(&queue, |_, _, cx| cx.notify());
+        let queue_subscription = cx.observe(&queue, |this, _, cx| {
+            // 非同期に削除された項目を追い続けないよう、消えた識別子は追跡から外す。
+            if let Some(id) = this.job_id
+                && this.queue.read(cx).item(id).is_none()
+            {
+                this.job_id = None;
+            }
+            cx.notify();
+        });
         let updates = updates.clone();
         let update_subscription = cx.observe(&updates, |_, _, cx| cx.notify());
         let input_subscription =
@@ -321,27 +330,51 @@ impl QuickDownloadView {
         quick_action(job.as_ref(), &url, has_completed_url)
     }
 
-    pub fn start_or_cancel(&mut self, updating: bool, cx: &mut Context<Self>) {
+    pub fn run_primary_action(&mut self, updating: bool, cx: &mut Context<Self>) {
         match self.action(cx) {
-            QuickAction::Cancel => {
-                let mut cancel_error = None;
-                if let Some(id) = self.job_id {
-                    let result = self
-                        .downloads
-                        .update(cx, |manager, cx| manager.cancel_item(id, cx));
-                    if let Err(error) = result {
-                        cancel_error = Some(error);
-                    }
-                }
-                self.action_error = cancel_error;
-                cx.notify();
+            QuickAction::Pause => self.pause_current(cx),
+            QuickAction::Retry | QuickAction::Resume | QuickAction::StartQueued => {
+                self.resume_current(updating, cx)
             }
-            QuickAction::Retry | QuickAction::Resume => self.retry_current(updating, cx),
             QuickAction::Start | QuickAction::Redownload => self.start(updating, cx),
         }
     }
 
-    pub fn retry_current(&mut self, updating: bool, cx: &mut Context<Self>) {
+    fn pause_current(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.job_id else {
+            return;
+        };
+        let result = self
+            .downloads
+            .update(cx, |manager, cx| manager.pause_item(id, cx));
+        self.action_error = result.err();
+        self.error_expanded = false;
+        cx.notify();
+    }
+
+    /// 主操作とは別に、実行中・一時停止・開始待ちの項目をキャンセルする。
+    pub fn cancel_current(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.job_id else {
+            return;
+        };
+        let result = self
+            .downloads
+            .update(cx, |manager, cx| manager.cancel_item(id, cx));
+        match result {
+            Ok(()) => {
+                // 実行中の項目は停止イベントで削除されるため、追跡はその完了に任せる。
+                if self.queue.read(cx).item(id).is_none() {
+                    self.job_id = None;
+                }
+                self.action_error = None;
+            }
+            Err(error) => self.action_error = Some(error),
+        }
+        self.error_expanded = false;
+        cx.notify();
+    }
+
+    pub fn resume_current(&mut self, updating: bool, cx: &mut Context<Self>) {
         let Some(id) = self.job_id else {
             return;
         };
@@ -1104,9 +1137,24 @@ impl QuickDownloadView {
                             })
                             .disabled(updating || other_running)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.start_or_cancel(updating, cx);
+                                this.run_primary_action(updating, cx);
                             })),
                     )
+                    .when(quick_cancel_visible(job.as_ref()), |this| {
+                        this.child(
+                            Button::new("quick-cancel")
+                                .outline()
+                                .danger()
+                                .w_full()
+                                .icon(IconName::X)
+                                .label("キャンセル")
+                                .tooltip("ダウンロードを中止してキューから削除")
+                                .disabled(updating)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_current(cx);
+                                })),
+                        )
+                    })
                     .child(self.render_job(job.as_ref(), cx)),
             )
             .into_any_element()
@@ -1380,9 +1428,37 @@ mod tests {
     fn action_labels_follow_the_current_job() {
         assert_eq!(QuickAction::Start.label(), "ダウンロード");
         assert_eq!(QuickAction::Redownload.label(), "再ダウンロード");
-        assert_eq!(QuickAction::Cancel.label(), "キャンセル");
+        assert_eq!(QuickAction::Pause.label(), "一時停止");
+        assert_eq!(QuickAction::Resume.label(), "再開");
+        assert_eq!(QuickAction::StartQueued.label(), "開始");
         assert_eq!(QuickAction::Retry.label(), "再試行");
-        assert_eq!(QuickAction::Resume.label(), "開始");
+    }
+
+    #[test]
+    fn downloading_jobs_pause_and_paused_jobs_resume() {
+        let downloading = job(ItemStatus::Downloading, "https://example.com/a");
+        assert_eq!(
+            quick_action(Some(&downloading), "https://example.com/a", false),
+            QuickAction::Pause
+        );
+        assert!(quick_cancel_visible(Some(&downloading)));
+
+        let paused = job(ItemStatus::Paused, "https://example.com/a");
+        assert_eq!(
+            quick_action(Some(&paused), "https://example.com/a", false),
+            QuickAction::Resume
+        );
+        assert!(quick_cancel_visible(Some(&paused)));
+
+        let queued = job(ItemStatus::Queued, "https://example.com/a");
+        assert_eq!(
+            quick_action(Some(&queued), "https://example.com/a", false),
+            QuickAction::StartQueued
+        );
+        assert!(quick_cancel_visible(Some(&queued)));
+
+        let completed = job(ItemStatus::Completed, "https://example.com/a");
+        assert!(!quick_cancel_visible(Some(&completed)));
     }
 
     #[test]

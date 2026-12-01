@@ -56,8 +56,8 @@ impl DownloadManager {
             self.scheduler.toggle_site(site, queue)
         };
         match decision {
-            ToggleDecision::Cancel => self.cancel_site(site),
-            ToggleDecision::Pause => {
+            ToggleDecision::Stop => self.stop_site(site),
+            ToggleDecision::MarkPaused => {
                 self.queue.update(cx, |model, cx| {
                     model.pause_site(site);
                     cx.emit(QueueEvent::Changed);
@@ -98,16 +98,7 @@ impl DownloadManager {
             self.scheduler.toggle_all(queue)
         };
         match decision {
-            ToggleAllDecision::Pause => {
-                for site in self.scheduler.active_sites() {
-                    self.cancel_site(site);
-                }
-                self.queue.update(cx, |model, cx| {
-                    model.set_running(false);
-                    cx.emit(QueueEvent::Changed);
-                    cx.notify();
-                });
-            }
+            ToggleAllDecision::Pause => self.pause_all(cx),
             ToggleAllDecision::Start => {
                 for site in Site::ALL {
                     self.start_site(site, cx);
@@ -116,8 +107,40 @@ impl DownloadManager {
         }
     }
 
+    /// 実行中の項目をすべて一時停止する。項目はキューに残す。
+    pub fn pause_all(&mut self, cx: &mut Context<Self>) {
+        let active_sites = self.scheduler.active_sites();
+        for site in &active_sites {
+            self.stop_site(*site);
+        }
+        self.queue.update(cx, |model, cx| {
+            model.pause_without_active_sites(&active_sites);
+            cx.emit(QueueEvent::Changed);
+            cx.notify();
+        });
+    }
+
+    /// 一時停止中の項目をすべてキャンセルする。取得中・待機中の項目は対象にしない。
+    pub fn cancel_paused_all(&mut self, cx: &mut Context<Self>) -> usize {
+        let ids: Vec<u64> = self
+            .queue
+            .read(cx)
+            .items()
+            .iter()
+            .filter(|item| item.status() == ItemStatus::Paused)
+            .map(|item| item.id())
+            .collect();
+        let mut cancelled = 0;
+        for id in ids {
+            if self.cancel_item(id, cx).is_ok() {
+                cancelled += 1;
+            }
+        }
+        cancelled
+    }
+
     /// 実行中のプロセスを停止する。キュー項目自体は削除しない。
-    pub fn cancel_site(&mut self, site: Site) {
+    pub fn stop_site(&mut self, site: Site) {
         if let Some(active) = self.scheduler.active(site) {
             let active = active.clone();
             self.engine.cancel(&active);
@@ -127,6 +150,21 @@ impl DownloadManager {
     /// 指定した項目を直接開始する。完了後に同サイトの後続項目は自動開始しない。
     pub fn start_item(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
         self.start_item_with_force(id, false, cx)
+    }
+
+    /// 一時停止した項目を再開し、完了後は同サイトの後続項目を続ける。
+    pub fn resume_item(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let site = {
+            let queue = self.queue.read(cx);
+            let Some(item) = queue.item(id) else {
+                return false;
+            };
+            if !matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued) {
+                return false;
+            }
+            item.site()
+        };
+        self.start_task(site, Some(id), true, false, cx)
     }
 
     /// 待機中・一時停止中の項目を、既存ファイルの上書きを許可して開始する。
@@ -151,14 +189,49 @@ impl DownloadManager {
         self.start_task(site, Some(id), false, force, cx)
     }
 
-    /// 現在実行中の指定項目だけをキャンセルする。
-    pub fn cancel_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
+    /// 実行中の指定項目を一時停止する。キュー項目と部分ファイルは残す。
+    pub fn pause_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
         let active = {
             let queue = self.queue.read(cx);
-            self.scheduler.cancel_item(id, queue)?
+            self.scheduler.running_item(id, queue)?
         };
         self.engine.cancel(&active);
         Ok(())
+    }
+
+    /// 指定した項目をキャンセルする。実行中なら停止し、部分ファイルとキュー項目を削除する。
+    pub fn cancel_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
+        let status = {
+            let queue = self.queue.read(cx);
+            queue
+                .item(id)
+                .map(|item| item.status())
+                .ok_or_else(|| "キャンセル対象の項目が見つかりません。".to_string())?
+        };
+        match status {
+            ItemStatus::Downloading => {
+                let active = {
+                    let queue = self.queue.read(cx);
+                    self.scheduler.running_item(id, queue)?
+                };
+                active.discard.store(true, Ordering::SeqCst);
+                self.engine.cancel(&active);
+                Ok(())
+            }
+            ItemStatus::Paused | ItemStatus::Queued => {
+                let partial_path = self.queue.update(cx, |model, cx| {
+                    let partial_path = model.cancel(id);
+                    cx.emit(QueueEvent::Changed);
+                    cx.notify();
+                    partial_path
+                });
+                if let Some(path) = partial_path {
+                    self.engine.discard_partial(&path);
+                }
+                Ok(())
+            }
+            _ => Err("実行中または一時停止中の項目だけをキャンセルできます。".into()),
+        }
     }
 
     fn start_site(&mut self, site: Site, cx: &mut Context<Self>) {
@@ -202,11 +275,13 @@ impl DownloadManager {
         let cancel = Arc::new(AtomicBool::new(false));
         let pid = Arc::new(AtomicU32::new(0));
         let finished = Arc::new(AtomicBool::new(false));
+        let discard = Arc::new(AtomicBool::new(false));
         let active = ActiveDownload {
             id: task.id,
             cancel: cancel.clone(),
             pid: pid.clone(),
             finished: finished.clone(),
+            discard: discard.clone(),
         };
         if let Err(error) = self.scheduler.register(site, active) {
             self.queue.update(cx, |model, cx| {
@@ -224,7 +299,9 @@ impl DownloadManager {
         let task_url = crate::domain::download::compact_url(&task.url);
         let worker_tx = tx.clone();
         let engine = self.engine.clone();
+        let engine_for_events = self.engine.clone();
         let cancel_for_events = cancel.clone();
+        let discard_for_events = discard.clone();
         thread::spawn(move || {
             engine.run(worker_task, cancel, pid, worker_tx, finished);
         });
@@ -255,6 +332,7 @@ impl DownloadManager {
                         downloaded,
                         total,
                         eta,
+                        partial_path,
                     } => {
                         queue.update(cx, |model, cx| {
                             model.set_item_progress(
@@ -263,6 +341,7 @@ impl DownloadManager {
                                 downloaded.into(),
                                 total.into(),
                                 eta.map(Into::into),
+                                partial_path.map(Into::into),
                             );
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
@@ -342,11 +421,21 @@ impl DownloadManager {
                         });
                     }
                     DownloadEvent::Cancelled { id } => {
-                        queue.update(cx, |model, cx| {
-                            model.pause_item(id);
+                        let discard = discard_for_events.load(Ordering::SeqCst);
+                        let partial_path = queue.update(cx, |model, cx| {
+                            let partial_path = if discard {
+                                model.cancel(id)
+                            } else {
+                                model.pause_item(id);
+                                None
+                            };
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
+                            partial_path
                         });
+                        if let Some(path) = partial_path {
+                            engine_for_events.discard_partial(&path);
+                        }
                         break;
                     }
                 }
@@ -354,11 +443,21 @@ impl DownloadManager {
 
             if !terminal_received {
                 if cancel_for_events.load(Ordering::SeqCst) {
-                    queue.update(cx, |model, cx| {
-                        model.pause_item(task_id);
+                    let discard = discard_for_events.load(Ordering::SeqCst);
+                    let partial_path = queue.update(cx, |model, cx| {
+                        let partial_path = if discard {
+                            model.cancel(task_id)
+                        } else {
+                            model.pause_item(task_id);
+                            None
+                        };
                         cx.emit(QueueEvent::Changed);
                         cx.notify();
+                        partial_path
                     });
+                    if let Some(path) = partial_path {
+                        engine_for_events.discard_partial(&path);
+                    }
                     last_terminal = Some(TerminalKind::Cancelled);
                 } else {
                     let error = "ダウンロード処理が途中で終了しました。".to_string();
