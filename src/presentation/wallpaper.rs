@@ -88,11 +88,3 @@ impl Element for WallpaperImage {
         );
     }
 }
-
-impl IntoElement for WallpaperImage {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
