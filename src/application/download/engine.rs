@@ -11,6 +11,8 @@ pub(crate) struct ActiveDownload {
     pub(crate) cancel: Arc<AtomicBool>,
     pub(crate) pid: Arc<AtomicU32>,
     pub(crate) finished: Arc<AtomicBool>,
+    /// キャンセル時に部分ファイルを削除するかどうか。一時停止では false のままにする。
+    pub(crate) discard: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -40,6 +42,8 @@ pub(crate) enum DownloadEvent {
         downloaded: String,
         total: String,
         eta: Option<String>,
+        /// 書き込み中の部分ファイル。キャンセル時の削除に使う。
+        partial_path: Option<String>,
     },
     Completed {
         id: u64,
@@ -137,6 +141,9 @@ pub(crate) trait DownloadEngine: Send + Sync {
 
     fn cancel(&self, active: &ActiveDownload);
 
+    /// キャンセルした項目の部分ファイルを削除する。存在しない場合は何もしない。
+    fn discard_partial(&self, path: &str);
+
     fn run(
         &self,
         task: DownloadTask,
@@ -176,6 +183,7 @@ mod tests {
             downloaded: "1 MB".into(),
             total: "2 MB".into(),
             eta: None,
+            partial_path: None,
         }));
     }
 }

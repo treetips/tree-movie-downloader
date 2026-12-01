@@ -46,6 +46,10 @@ impl DownloadEngine for YtDlpEngine {
         cancel_active(active);
     }
 
+    fn discard_partial(&self, path: &str) {
+        discard_partial(path);
+    }
+
     fn run(
         &self,
         task: DownloadTask,
@@ -429,7 +433,7 @@ fn run_once(
         .arg("--progress-delta")
         .arg("0.5")
         .arg("--progress-template")
-        .arg("download:TMD_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.eta)s")
+        .arg("download:TMD_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.eta)s|%(progress.tmpfilename)s")
         .arg("--print")
         .arg("after_move:TMD_METADATA:%(.{title,thumbnail,filepath})j")
         .arg("--no-quiet");
@@ -584,6 +588,7 @@ fn run_once(
                         "—".to_string()
                     },
                     eta: progress.eta.map(format_eta),
+                    partial_path: progress.partial_path,
                 });
             }
             let _ = done_tx.send(paths);
@@ -901,6 +906,8 @@ struct Progress {
     downloaded: f64,
     total: f64,
     eta: Option<f64>,
+    /// yt-dlp が書き込み中の部分ファイル。不明な場合は None。
+    partial_path: Option<String>,
 }
 
 impl Progress {
@@ -915,17 +922,55 @@ impl Progress {
 
 fn parse_progress(line: &str) -> Option<Progress> {
     let rest = line.trim().strip_prefix("TMD_PROGRESS|")?;
-    let mut parts = rest.split('|');
+    // ファイル名に縦棒が含まれても壊れないよう、末尾の項目までを1つのフィールドとして扱う。
+    let mut parts = rest.splitn(5, '|');
     let downloaded = parts.next().and_then(parse_number).unwrap_or(0.0);
     let total = parts.next().and_then(parse_number).unwrap_or(0.0);
     let estimate = parts.next().and_then(parse_number).unwrap_or(0.0);
     let eta = parts.next().and_then(parse_number).filter(|eta| *eta > 0.0);
+    let partial_path = parts.next().and_then(parse_partial_path);
     let total = if total > 0.0 { total } else { estimate };
     Some(Progress {
         downloaded,
         total,
         eta,
+        partial_path,
     })
+}
+
+fn parse_partial_path(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value == "NA" {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// キャンセルしたダウンロードの部分ファイルを削除する。
+fn discard_partial(path: &str) {
+    let path = expand_path(path);
+    remove_partial_file(&path);
+    if let Some(text) = path.to_str()
+        && let Some(base) = text.strip_suffix(".part")
+    {
+        remove_partial_file(Path::new(&format!("{base}.ytdl")));
+        remove_partial_file(Path::new(&format!("{base}.temp")));
+    }
+}
+
+/// 部分ファイルを削除する。存在しない場合は何もしない。
+fn remove_partial_file(path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!(
+                "部分ファイルを削除できませんでした ({}): {error}",
+                path.display()
+            );
+        }
+    }
 }
 
 /// yt-dlpは不明な数値を `NA` で出力するため、数値以外は0として扱う。
@@ -1368,6 +1413,7 @@ mod tests {
                 downloaded: "1 MB".into(),
                 total: "2 MB".into(),
                 eta: Some("10".into()),
+                partial_path: None,
             },
             DownloadEvent::Warning {
                 id: 1,
@@ -1692,6 +1738,40 @@ mod tests {
         assert_eq!(progress.percent(), 0.0);
 
         assert!(parse_progress("[download] Destination: /tmp/video.mp4").is_none());
+    }
+
+    #[test]
+    fn parses_the_partial_file_from_progress() {
+        let progress = parse_progress("TMD_PROGRESS|1024|4096|0|12|/tmp/video.mp4.part").unwrap();
+        assert_eq!(
+            progress.partial_path.as_deref(),
+            Some("/tmp/video.mp4.part")
+        );
+
+        let unknown = parse_progress("TMD_PROGRESS|1024|4096|0|12|NA").unwrap();
+        assert_eq!(unknown.partial_path, None);
+    }
+
+    #[test]
+    fn discarding_a_partial_removes_sidecars() {
+        // ディレクトリ名に `.part` が含まれても、末尾の部分ファイルだけを基点にする。
+        let directory = std::env::temp_dir().join(format!("tmd.partial-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create temp directory");
+        let video = directory.join("video.mp4");
+        let part = directory.join("video.mp4.part");
+        let ytdl = directory.join("video.mp4.ytdl");
+        let temp = directory.join("video.mp4.temp");
+        for path in [&part, &ytdl, &temp] {
+            std::fs::write(path, b"partial").expect("write partial file");
+        }
+
+        discard_partial(part.to_str().unwrap());
+
+        assert!(!part.exists());
+        assert!(!ytdl.exists());
+        assert!(!temp.exists());
+        assert!(!video.exists());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

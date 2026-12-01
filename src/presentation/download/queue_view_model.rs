@@ -140,6 +140,14 @@ impl QueueModel {
         self.metadata_generations.remove(&id);
     }
 
+    /// 項目をキャンセルしてキューから削除する。残っていれば部分ファイルのパスを返す。
+    pub fn cancel(&mut self, id: u64) -> Option<String> {
+        let partial_path = self.queue.cancel(id);
+        self.thumbnails.remove(&id);
+        self.metadata_generations.remove(&id);
+        partial_path
+    }
+
     pub fn clear(&mut self) {
         self.queue.clear();
         self.thumbnails.clear();
@@ -355,5 +363,30 @@ mod tests {
         assert!(model.set_item_thumbnail(last_id, "https://example.com/thumb.jpg", thumbnail()));
         model.clear();
         assert!(model.thumbnails.is_empty());
+    }
+
+    #[test]
+    fn cancelling_releases_cached_metadata() {
+        let mut model = QueueModel::new("/tmp".to_string());
+        model.add_urls_with(
+            "https://example.com/cancel",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            "/tmp",
+        );
+        let id = model.items().last().unwrap().id();
+        model.set_item_metadata(id, None, Some("https://example.com/thumb.jpg"));
+        assert!(model.set_item_thumbnail(id, "https://example.com/thumb.jpg", thumbnail()));
+
+        assert!(model.cancel(id).is_none());
+        assert!(model.item(id).is_none());
+        assert!(model.thumbnails.is_empty());
+        assert!(model.metadata_generations.is_empty());
     }
 }

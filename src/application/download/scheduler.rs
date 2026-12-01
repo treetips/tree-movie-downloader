@@ -10,8 +10,10 @@ use crate::domain::settings::{AppSettings, DEFAULT_FILENAME_TEMPLATE};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToggleDecision {
     Start,
-    Pause,
-    Cancel,
+    /// 実行中のプロセスを停止し、項目は一時停止として残す。
+    Stop,
+    /// プロセスは無いが、表示上の取得中を一時停止へ戻す。
+    MarkPaused,
     None,
 }
 
@@ -47,9 +49,9 @@ impl DownloadScheduler {
 
     pub fn toggle_site(&self, site: Site, queue: &Queue) -> ToggleDecision {
         if self.is_active(site) {
-            ToggleDecision::Cancel
+            ToggleDecision::Stop
         } else if queue.site_is_running(site) {
-            ToggleDecision::Pause
+            ToggleDecision::MarkPaused
         } else if has_pending_for_site(queue, site) {
             ToggleDecision::Start
         } else {
@@ -72,12 +74,13 @@ impl DownloadScheduler {
         }
     }
 
-    pub fn cancel_item(&self, id: u64, queue: &Queue) -> Result<ActiveDownload, String> {
+    /// 実行中の項目に対応するプロセスを返す。一時停止とキャンセルの共通の検証に使う。
+    pub fn running_item(&self, id: u64, queue: &Queue) -> Result<ActiveDownload, String> {
         let item = queue
             .item(id)
-            .ok_or_else(|| "キャンセル対象の項目が見つかりません。".to_string())?;
+            .ok_or_else(|| "対象の項目が見つかりません。".to_string())?;
         if item.status() != ItemStatus::Downloading {
-            return Err("実行中の項目だけをキャンセルできます。".into());
+            return Err("実行中の項目だけを操作できます。".into());
         }
         let active = self
             .active(item.site())
@@ -198,6 +201,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             pid: Arc::new(AtomicU32::new(0)),
             finished: Arc::new(AtomicBool::new(false)),
+            discard: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -279,10 +283,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_cancelling_a_non_running_item() {
+    fn rejects_stopping_a_non_running_item() {
         let queue = queue();
         let scheduler = DownloadScheduler::default();
-        assert!(scheduler.cancel_item(1, &queue).is_err());
+        assert!(scheduler.running_item(1, &queue).is_err());
     }
 
     #[test]

@@ -37,7 +37,8 @@ use crate::application::wallpaper::WallpaperDecoder;
 use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
 use crate::domain::download::{
     AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
-    Quality, VideoCodecPreset, audio_priority_label, container_index, video_priority_label,
+    ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index,
+    video_priority_label,
 };
 use crate::domain::settings::WallpaperSource;
 use crate::presentation::app_view_model::{AppViewModel, Page};
@@ -615,7 +616,7 @@ impl AppView {
         }
         if self.page(cx) == Page::Quick {
             self.quick_download
-                .update(cx, |view, cx| view.start_or_cancel(false, cx));
+                .update(cx, |view, cx| view.run_primary_action(false, cx));
         } else {
             self.downloads
                 .update(cx, |manager, cx| manager.toggle_all(cx));
@@ -631,11 +632,74 @@ impl AppView {
             .update(cx, |manager, cx| manager.start_pending_sites(cx));
     }
 
+    /// 実行中のダウンロードをすべて一時停止する。
+    fn pause_all_downloads(&mut self, cx: &mut Context<Self>) {
+        if self.is_updating(cx) {
+            return;
+        }
+        self.downloads
+            .update(cx, |manager, cx| manager.pause_all(cx));
+    }
+
+    /// 一時停止（中断）中の項目数。
+    fn paused_count(&self, cx: &App) -> usize {
+        self.queue
+            .read(cx)
+            .items()
+            .iter()
+            .filter(|item| item.status() == ItemStatus::Paused)
+            .count()
+    }
+
+    /// 一時停止中の項目をまとめてキャンセルする。
+    ///
+    /// 対象が複数あるときだけ確認ダイアログを表示する。
+    fn open_cancel_queue_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_updating(cx) {
+            return;
+        }
+        let count = self.paused_count(cx);
+        if count == 0 {
+            return;
+        }
+        if count == 1 {
+            self.downloads.update(cx, |manager, cx| {
+                manager.cancel_paused_all(cx);
+            });
+            return;
+        }
+        let downloads = self.downloads.clone();
+        window.open_alert_dialog(cx, move |alert, _, dialog_cx| {
+            let downloads = downloads.clone();
+            alert
+                .icon(
+                    Icon::new(IconName::X)
+                        .small()
+                        .text_color(dialog_cx.theme().danger),
+                )
+                .title("ダウンロードをキャンセルしますか？")
+                .description(format!(
+                    "中断した{count}件をキャンセルします。部分ファイルは削除されます。取得中・待機中・完了・失敗・スキップの項目とダウンロード済みのファイルは残ります。"
+                ))
+                .show_cancel(true)
+                .centered()
+                .ok_text("キャンセルする")
+                .cancel_text("やめる")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    downloads.update(cx, |manager, cx| {
+                        manager.cancel_paused_all(cx);
+                    });
+                    true
+                })
+        });
+    }
+
     fn retry_failed(&mut self, cx: &mut Context<Self>) {
         if self.page(cx) == Page::Quick {
             let updating = self.is_updating(cx);
             self.quick_download
-                .update(cx, |view, cx| view.retry_current(updating, cx));
+                .update(cx, |view, cx| view.resume_current(updating, cx));
             return;
         }
         if self.running(cx) {
@@ -2105,9 +2169,14 @@ impl AppView {
     fn render_toolbar(&self, empty: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.running(cx);
         let updating = self.is_updating(cx);
+        let paused = self.paused_count(cx);
+        let interrupted = paused > 0;
         let can_clear = Self::can_clear_queue(running, empty, updating);
         let can_start =
             Self::can_start_queue(running, self.queue.read(cx).has_pending()) && !updating;
+        let can_suspend = !updating && running;
+        let can_cancel = !updating && interrupted;
+        let clear_color = cx.theme().yellow;
 
         h_flex()
             .h_12()
@@ -2121,27 +2190,46 @@ impl AppView {
                 Button::new("start-queue")
                     .icon(IconName::Play)
                     .label("開始する")
-                    .tooltip(if updating {
-                        "更新中は開始できません"
-                    } else if running {
-                        "実行中は開始できません"
-                    } else {
-                        "待機中のキューを開始"
-                    })
+                    .tooltip("待機中・一時停止のキューを開始します。")
                     .disabled(!can_start)
                     .when(can_start, |this| this.primary().large().font_semibold())
                     .on_click(cx.listener(|this, _, _, cx| this.start_pending(cx))),
             )
             .child(
+                Button::new("suspend-queue")
+                    .icon(IconName::Pause)
+                    .label("中断する")
+                    .tooltip(
+                        "全てのダウンロード処理を一時中断します。\n中断したキューは再開することができます。",
+                    )
+                    .disabled(!can_suspend)
+                    .on_click(cx.listener(|this, _, _, cx| this.pause_all_downloads(cx))),
+            )
+            .child(
+                Button::new("cancel-queue")
+                    .outline()
+                    .danger()
+                    .icon(IconName::X)
+                    .label("キャンセルする")
+                    .tooltip(
+                        "中断したキューを対象に、\nダウンロード時に作成された一時ファイルを極力削除してキューから削除します。",
+                    )
+                    .disabled(!can_cancel)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.open_cancel_queue_dialog(window, cx)
+                        }),
+                    ),
+            )
+            .child(
                 Button::new("clear-queue")
                     .icon(IconName::ListX)
                     .label("キューを空にする")
-                    .tooltip(if running {
-                        "実行中はキューを空にできません"
-                    } else {
-                        "キューを空にする"
-                    })
+                    .tooltip(
+                        "キューの状態に関わらず全削除します。\n中断した場合は一時ファイルが残る場合があります。",
+                    )
                     .disabled(!can_clear)
+                    .when(can_clear, |this| this.text_color(clear_color))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_clear_queue_dialog(window, cx)),
                     ),
@@ -2150,7 +2238,7 @@ impl AppView {
 
     fn add_urls_button(id: &'static str, running: bool, cx: &mut Context<Self>) -> Button {
         let can_add = Self::can_add_urls(running);
-        let text_color = cx.theme().yellow;
+        let text_color = cx.theme().green;
 
         Button::new(id)
             .icon(IconName::Plus)

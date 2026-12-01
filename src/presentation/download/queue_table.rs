@@ -147,6 +147,7 @@ fn site_section(
     let retry_model = model.clone();
     let clear_model = model.clone();
     let clear_downloads = downloads.clone();
+    let row_downloads = downloads.clone();
 
     let header = h_flex()
         .h(px(38.))
@@ -296,7 +297,9 @@ fn site_section(
                 item,
                 destinations,
                 running,
+                updating,
                 files.clone(),
+                row_downloads.clone(),
                 RowCodecEditors {
                     video: video_editor,
                     audio: audio_editor,
@@ -460,7 +463,7 @@ fn open_clear_site_dialog(
             .cancel_text("キャンセル")
             .ok_variant(ButtonVariant::Danger)
             .on_ok(move |_, _, cx| {
-                clear_downloads.update(cx, |manager, _| manager.cancel_site(site));
+                clear_downloads.update(cx, |manager, _| manager.stop_site(site));
                 clear_model.update(cx, |model, cx| {
                     model.clear_site(site);
                     cx.emit(QueueEvent::Changed);
@@ -471,12 +474,15 @@ fn open_clear_site_dialog(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn queue_row(
     model: Entity<QueueModel>,
     item: QueueItem,
     destinations: &[String],
     running: bool,
+    updating: bool,
     files: Arc<dyn FileLauncher>,
+    downloads: Entity<DownloadManager>,
     editors: RowCodecEditors,
     cx: &mut App,
 ) -> AnyElement {
@@ -531,7 +537,7 @@ fn queue_row(
         .child(cell(progress_cell(&item, cx), W_PROGRESS))
         .child(cell(size_cell(&item, cx), W_SIZE))
         .child(cell(
-            actions_cell(row_model, &item, running, files),
+            actions_cell(row_model, &item, running, updating, downloads, files),
             W_ACTIONS,
         ))
         .into_any_element()
@@ -1582,19 +1588,33 @@ fn size_cell(item: &QueueItem, cx: &App) -> AnyElement {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ItemActions {
+    pause_visible: bool,
+    resume_visible: bool,
+    resume_enabled: bool,
+    cancel_visible: bool,
     retry_visible: bool,
     retry_enabled: bool,
+    remove_visible: bool,
     remove_enabled: bool,
     play_visible: bool,
 }
 
 impl ItemActions {
-    fn new(running: bool, status: ItemStatus) -> Self {
+    fn new(running: bool, updating: bool, status: ItemStatus) -> Self {
         let retry_visible = status == ItemStatus::Failed;
+        let remove_visible = matches!(
+            status,
+            ItemStatus::Queued | ItemStatus::Failed | ItemStatus::Completed | ItemStatus::Skipped
+        );
         Self {
+            pause_visible: status == ItemStatus::Downloading,
+            resume_visible: status == ItemStatus::Paused,
+            resume_enabled: !updating,
+            cancel_visible: matches!(status, ItemStatus::Downloading | ItemStatus::Paused),
             retry_visible,
             retry_enabled: !running && retry_visible,
-            remove_enabled: !running && status != ItemStatus::Downloading,
+            remove_visible,
+            remove_enabled: !running && remove_visible,
             play_visible: matches!(status, ItemStatus::Completed | ItemStatus::Skipped),
         }
     }
@@ -1604,23 +1624,90 @@ fn actions_cell(
     model: Entity<QueueModel>,
     item: &QueueItem,
     running: bool,
+    updating: bool,
+    downloads: Entity<DownloadManager>,
     files: Arc<dyn FileLauncher>,
 ) -> AnyElement {
     let retry_model = model.clone();
     let remove_model = model.clone();
+    let pause_downloads = downloads.clone();
+    let resume_downloads = downloads.clone();
+    let cancel_downloads = downloads.clone();
     let retry_id = item.id();
     let remove_id = item.id();
-    let actions = ItemActions::new(running, item.status());
+    let pause_id = item.id();
+    let resume_id = item.id();
+    let cancel_id = item.id();
+    let actions = ItemActions::new(running, updating, item.status());
     let play_path = if actions.play_visible {
         item.output_path().map(str::to_string)
     } else {
         None
     };
+    let item_url = compact_url(item.url());
 
     h_flex()
         .w_full()
         .justify_end()
         .gap_1()
+        .when(actions.pause_visible, |this| {
+            this.child(
+                Button::new(("pause", pause_id))
+                    .xsmall()
+                    .icon(IconName::Pause)
+                    .label("一時停止")
+                    .tooltip("この項目のダウンロードを一時停止")
+                    .accessibility_label(format!("一時停止: {item_url}"))
+                    .on_click(move |_, window, cx| {
+                        let result = pause_downloads
+                            .update(cx, |manager, cx| manager.pause_item(pause_id, cx));
+                        if let Err(error) = result {
+                            window.push_notification(Notification::error(error), cx);
+                        }
+                    }),
+            )
+        })
+        .when(actions.resume_visible, |this| {
+            this.child(
+                Button::new(("resume", resume_id))
+                    .xsmall()
+                    .icon(IconName::Play)
+                    .label("再開")
+                    .tooltip("この項目のダウンロードを再開")
+                    .accessibility_label(format!("再開: {item_url}"))
+                    .disabled(!actions.resume_enabled)
+                    .on_click(move |_, window, cx| {
+                        let started = resume_downloads
+                            .update(cx, |manager, cx| manager.resume_item(resume_id, cx));
+                        if !started {
+                            window.push_notification(
+                                Notification::warning(
+                                    "再開できませんでした。ほかのダウンロードの完了後に再試行してください。",
+                                ),
+                                cx,
+                            );
+                        }
+                    }),
+            )
+        })
+        .when(actions.cancel_visible, |this| {
+            this.child(
+                Button::new(("cancel", cancel_id))
+                    .xsmall()
+                    .danger()
+                    .icon(IconName::X)
+                    .label("キャンセル")
+                    .tooltip("ダウンロードを中止してキューから削除")
+                    .accessibility_label(format!("キャンセル: {item_url}"))
+                    .on_click(move |_, window, cx| {
+                        let result = cancel_downloads
+                            .update(cx, |manager, cx| manager.cancel_item(cancel_id, cx));
+                        if let Err(error) = result {
+                            window.push_notification(Notification::error(error), cx);
+                        }
+                    }),
+            )
+        })
         .when(actions.retry_visible, |this| {
             this.child(
                 Button::new(("retry", retry_id))
@@ -1632,7 +1719,7 @@ fn actions_cell(
                     } else {
                         "再試行"
                     })
-                    .accessibility_label(format!("再試行: {}", compact_url(item.url())))
+                    .accessibility_label(format!("再試行: {item_url}"))
                     .disabled(!actions.retry_enabled)
                     .on_click(move |_, _, cx| {
                         retry_model.update(cx, |model, cx| {
@@ -1643,26 +1730,28 @@ fn actions_cell(
                     }),
             )
         })
-        .child(
-            Button::new(("remove", remove_id))
-                .xsmall()
-                .icon(IconName::X)
-                .label("削除")
-                .tooltip(if running {
-                    "実行中は削除できません"
-                } else {
-                    "キューから削除"
-                })
-                .accessibility_label(format!("キューから削除: {}", compact_url(item.url())))
-                .disabled(!actions.remove_enabled)
-                .on_click(move |_, _, cx| {
-                    remove_model.update(cx, |model, cx| {
-                        model.remove(remove_id);
-                        cx.emit(QueueEvent::Changed);
-                        cx.notify();
-                    });
-                }),
-        )
+        .when(actions.remove_visible, |this| {
+            this.child(
+                Button::new(("remove", remove_id))
+                    .xsmall()
+                    .icon(IconName::X)
+                    .label("削除")
+                    .tooltip(if running {
+                        "実行中は削除できません"
+                    } else {
+                        "キューから削除"
+                    })
+                    .accessibility_label(format!("キューから削除: {item_url}"))
+                    .disabled(!actions.remove_enabled)
+                    .on_click(move |_, _, cx| {
+                        remove_model.update(cx, |model, cx| {
+                            model.remove(remove_id);
+                            cx.emit(QueueEvent::Changed);
+                            cx.notify();
+                        });
+                    }),
+            )
+        })
         .when_some(play_path, |this, path| {
             this.child(
                 Button::new(("play", item.id()))
@@ -1670,7 +1759,7 @@ fn actions_cell(
                     .icon(IconName::Play)
                     .label("再生")
                     .tooltip("既定のアプリで再生")
-                    .accessibility_label(format!("再生: {}", compact_url(item.url())))
+                    .accessibility_label(format!("再生: {item_url}"))
                     .on_click(move |_, window, cx| {
                         let window_handle = window.window_handle();
                         let files = files.clone();
@@ -1704,83 +1793,81 @@ mod tests {
     use crate::application::files::FileLauncher;
     use crate::infrastructure::file_actions::MacFileLauncher;
 
-    #[test]
-    fn running_disables_queue_mutations_but_allows_completed_playback() {
-        for status in [
-            ItemStatus::Queued,
-            ItemStatus::Downloading,
-            ItemStatus::Paused,
-            ItemStatus::Completed,
-            ItemStatus::Failed,
-            ItemStatus::Skipped,
-        ] {
-            let actions = ItemActions::new(true, status);
-            assert_eq!(actions.retry_visible, status == ItemStatus::Failed);
-            assert!(!actions.retry_enabled);
-            assert!(!actions.remove_enabled);
-            assert_eq!(
-                actions.play_visible,
-                matches!(status, ItemStatus::Completed | ItemStatus::Skipped)
-            );
-        }
+    fn actions(
+        status: ItemStatus,
+        running: bool,
+    ) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
+        let actions = ItemActions::new(running, false, status);
+        (
+            actions.pause_visible,
+            actions.resume_visible,
+            actions.cancel_visible,
+            actions.retry_visible,
+            actions.retry_enabled,
+            actions.remove_visible,
+            actions.remove_enabled,
+            actions.play_visible,
+        )
     }
 
     #[test]
-    fn stopped_row_actions_follow_item_status() {
+    fn row_actions_follow_item_status() {
+        // (一時停止, 再開, キャンセル, 再試行表示, 再試行可否, 削除表示, 削除可否, 再生)
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Failed),
-            ItemActions {
-                retry_visible: true,
-                retry_enabled: true,
-                remove_enabled: true,
-                play_visible: false,
-            }
+            actions(ItemStatus::Queued, false),
+            (false, false, false, false, false, true, true, false)
         );
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Skipped),
-            ItemActions {
-                retry_visible: false,
-                retry_enabled: false,
-                remove_enabled: true,
-                play_visible: true,
-            }
+            actions(ItemStatus::Downloading, false),
+            (true, false, true, false, false, false, false, false)
         );
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Completed),
-            ItemActions {
-                retry_visible: false,
-                retry_enabled: false,
-                remove_enabled: true,
-                play_visible: true,
-            }
+            actions(ItemStatus::Paused, false),
+            (false, true, true, false, false, false, false, false)
         );
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Queued),
-            ItemActions {
-                retry_visible: false,
-                retry_enabled: false,
-                remove_enabled: true,
-                play_visible: false,
-            }
+            actions(ItemStatus::Failed, false),
+            (false, false, false, true, true, true, true, false)
         );
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Paused),
-            ItemActions {
-                retry_visible: false,
-                retry_enabled: false,
-                remove_enabled: true,
-                play_visible: false,
-            }
+            actions(ItemStatus::Completed, false),
+            (false, false, false, false, false, true, true, true)
         );
         assert_eq!(
-            ItemActions::new(false, ItemStatus::Downloading),
-            ItemActions {
-                retry_visible: false,
-                retry_enabled: false,
-                remove_enabled: false,
-                play_visible: false,
-            }
+            actions(ItemStatus::Skipped, false),
+            (false, false, false, false, false, true, true, true)
         );
+    }
+
+    #[test]
+    fn running_disables_remove_and_retry_but_allows_pause_and_cancel() {
+        assert_eq!(
+            actions(ItemStatus::Downloading, true),
+            (true, false, true, false, false, false, false, false)
+        );
+        assert_eq!(
+            actions(ItemStatus::Paused, true),
+            (false, true, true, false, false, false, false, false)
+        );
+        assert_eq!(
+            actions(ItemStatus::Failed, true),
+            (false, false, false, true, false, true, false, false)
+        );
+        assert_eq!(
+            actions(ItemStatus::Completed, true),
+            (false, false, false, false, false, true, false, true)
+        );
+        assert_eq!(
+            actions(ItemStatus::Queued, true),
+            (false, false, false, false, false, true, false, false)
+        );
+    }
+
+    #[test]
+    fn updating_disables_resume_even_though_the_button_is_visible() {
+        let actions = ItemActions::new(false, true, ItemStatus::Paused);
+        assert!(actions.resume_visible);
+        assert!(!actions.resume_enabled);
     }
 
     #[test]

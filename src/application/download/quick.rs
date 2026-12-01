@@ -7,9 +7,10 @@ use crate::domain::download::ItemStatus;
 pub enum QuickAction {
     Start,
     Redownload,
-    Cancel,
-    Retry,
+    Pause,
     Resume,
+    StartQueued,
+    Retry,
 }
 
 impl QuickAction {
@@ -17,9 +18,10 @@ impl QuickAction {
         match self {
             Self::Start => "ダウンロード",
             Self::Redownload => "再ダウンロード",
-            Self::Cancel => "キャンセル",
+            Self::Pause => "一時停止",
+            Self::Resume => "再開",
+            Self::StartQueued => "開始",
             Self::Retry => "再試行",
-            Self::Resume => "開始",
         }
     }
 }
@@ -29,12 +31,13 @@ pub fn action(job: Option<&QueueItem>, url: &str, has_completed_url: bool) -> Qu
         return QuickAction::Start;
     };
     if job.status() == ItemStatus::Downloading {
-        return QuickAction::Cancel;
+        return QuickAction::Pause;
     }
     if job.url().as_ref() == url.trim() {
         match job.status() {
-            ItemStatus::Queued => QuickAction::Resume,
-            ItemStatus::Failed | ItemStatus::Paused => QuickAction::Retry,
+            ItemStatus::Queued => QuickAction::StartQueued,
+            ItemStatus::Paused => QuickAction::Resume,
+            ItemStatus::Failed => QuickAction::Retry,
             ItemStatus::Completed | ItemStatus::Skipped => QuickAction::Redownload,
             _ => QuickAction::Start,
         }
@@ -43,6 +46,16 @@ pub fn action(job: Option<&QueueItem>, url: &str, has_completed_url: bool) -> Qu
     } else {
         QuickAction::Start
     }
+}
+
+/// 主操作とは別にキャンセルを表示するかどうか。
+pub fn cancel_visible(job: Option<&QueueItem>) -> bool {
+    job.is_some_and(|job| {
+        matches!(
+            job.status(),
+            ItemStatus::Downloading | ItemStatus::Paused | ItemStatus::Queued
+        )
+    })
 }
 
 pub fn redownload_id(items: &[QueueItem], url: &str) -> Option<u64> {
