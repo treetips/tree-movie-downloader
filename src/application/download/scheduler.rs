@@ -1,5 +1,7 @@
 //! サイト単位のダウンロードスケジューリング。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::collections::HashMap;
 
 use crate::application::download::engine::{ActiveDownload, DownloadTask, TerminalKind};
@@ -78,15 +80,15 @@ impl DownloadScheduler {
     pub fn running_item(&self, id: u64, queue: &Queue) -> Result<ActiveDownload, String> {
         let item = queue
             .item(id)
-            .ok_or_else(|| "対象の項目が見つかりません。".to_string())?;
+            .ok_or_else(|| t("対象の項目が見つかりません。").to_string())?;
         if item.status() != ItemStatus::Downloading {
-            return Err("実行中の項目だけを操作できます。".into());
+            return Err(t("実行中の項目だけを操作できます。").into());
         }
         let active = self
             .active(item.site())
-            .ok_or_else(|| "実行中のプロセスが見つかりません。".to_string())?;
+            .ok_or_else(|| t("実行中のプロセスが見つかりません。").to_string())?;
         if active.id != id {
-            return Err("指定した項目は現在実行中ではありません。".into());
+            return Err(t("指定した項目は現在実行中ではありません。").into());
         }
         Ok(active.clone())
     }
@@ -137,7 +139,7 @@ impl DownloadScheduler {
 
     pub fn register(&mut self, site: Site, active: ActiveDownload) -> Result<(), String> {
         if self.active.contains_key(&site) {
-            return Err(format!("{} は既に実行中です。", site.label()));
+            return Err(tf!("{} は既に実行中です。", t(site.label())));
         }
         self.active.insert(site, active);
         Ok(())

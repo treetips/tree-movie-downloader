@@ -1,5 +1,6 @@
 //! かんたんダウンロードで受け付ける動画URLの検証。
 
+use crate::application::i18n::t;
 use crate::domain::download::is_http_url;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,12 +14,12 @@ pub(crate) enum QuickUrlError {
 impl QuickUrlError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::Empty => "動画URLを入力してください。",
-            Self::Invalid => "http:// または https:// で始まる正しいURLを入力してください。",
-            Self::Multiple => "URLは1件だけ入力してください。",
-            Self::Collection => {
-                "この画面ではプレイリスト・チャンネルをダウンロードできません。一括ダウンロードを使ってください。"
-            }
+            Self::Empty => t("動画URLを入力してください。"),
+            Self::Invalid => t("http:// または https:// で始まる正しいURLを入力してください。"),
+            Self::Multiple => t("URLは1件だけ入力してください。"),
+            Self::Collection => t(
+                "この画面ではプレイリスト・チャンネルをダウンロードできません。一括ダウンロードを使ってください。",
+            ),
         }
     }
 }

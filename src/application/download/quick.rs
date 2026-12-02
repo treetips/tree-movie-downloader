@@ -1,6 +1,7 @@
 //! かんたんダウンロードの操作決定と表示用の純粋な規則。
 
 use crate::application::download::queue::QueueItem;
+use crate::application::i18n::t;
 use crate::domain::download::ItemStatus;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,12 +17,12 @@ pub enum QuickAction {
 impl QuickAction {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Start => "ダウンロード",
-            Self::Redownload => "再ダウンロード",
-            Self::Pause => "一時停止",
-            Self::Resume => "再開",
-            Self::StartQueued => "開始",
-            Self::Retry => "再試行",
+            Self::Start => t("ダウンロード"),
+            Self::Redownload => t("再ダウンロード"),
+            Self::Pause => t("一時停止"),
+            Self::Resume => t("再開"),
+            Self::StartQueued => t("開始"),
+            Self::Retry => t("再試行"),
         }
     }
 }
@@ -70,20 +71,23 @@ pub fn redownload_id(items: &[QueueItem], url: &str) -> Option<u64> {
 
 pub fn status_label(job: &QueueItem) -> &'static str {
     match job.status() {
-        ItemStatus::Queued => "開始待ち",
-        ItemStatus::Downloading if job.progress() <= 0.0 && job.is_downloaded_unknown() => "取得中",
-        ItemStatus::Downloading if job.progress() >= 100.0 => "変換中",
-        ItemStatus::Downloading => "ダウンロード中",
-        ItemStatus::Paused => "一時停止",
-        ItemStatus::Completed => "完了",
-        ItemStatus::Failed => "失敗",
-        ItemStatus::Skipped => "保存済み",
+        ItemStatus::Queued => t("開始待ち"),
+        ItemStatus::Downloading if job.progress() <= 0.0 && job.is_downloaded_unknown() => {
+            t("取得中")
+        }
+        ItemStatus::Downloading if job.progress() >= 100.0 => t("変換中"),
+        ItemStatus::Downloading => t("ダウンロード中"),
+        ItemStatus::Paused => t("一時停止"),
+        ItemStatus::Completed => t("完了"),
+        ItemStatus::Failed => t("失敗"),
+        ItemStatus::Skipped => t("保存済み"),
     }
 }
 
 pub fn requires_authentication(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     error.contains("認証")
+        || error.contains("authentication")
         || error.contains("sign in")
         || error.contains("not a bot")
         || error.contains("cookies")

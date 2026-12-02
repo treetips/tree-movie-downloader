@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
+use crate::application::i18n::{set_language, t};
 use crate::composition::build_services;
 use crate::domain::app::APP_NAME;
 use crate::presentation::app_view::{
@@ -106,6 +107,7 @@ fn main() {
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            set_language(services.settings.load().language);
             if cfg!(debug_assertions) {
                 set_dock_icon();
             }
@@ -135,9 +137,9 @@ fn main() {
             ]);
 
             cx.set_menus([Menu::new(APP_NAME).items([
-                MenuItem::action("アップデートを確認", CheckForUpdates),
+                MenuItem::action(t("アップデートを確認"), CheckForUpdates),
                 MenuItem::separator(),
-                MenuItem::action("終了", QuitApp),
+                MenuItem::action(t("終了"), QuitApp),
             ])]);
 
             let options = WindowOptions {

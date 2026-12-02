@@ -1,5 +1,6 @@
 //! サイトごとのキューに表示するログ。
 
+use crate::application::i18n::t;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
@@ -15,7 +16,7 @@ pub fn render_site_logs(logs: &[LogEntry], cx: &App) -> AnyElement {
             .py_2()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .child("このサイトのログはまだありません。")
+            .child(t("このサイトのログはまだありません。"))
             .into_any_element();
     }
 
@@ -34,7 +35,7 @@ pub fn logs_as_text(logs: &[LogEntry]) -> String {
     for entry in logs {
         text.push_str(entry.time());
         text.push(' ');
-        text.push_str(entry.level().label());
+        text.push_str(t(entry.level().label()));
         text.push(' ');
         text.push_str(entry.message());
         text.push('\n');
@@ -69,7 +70,7 @@ fn log_row(entry: &LogEntry, cx: &App) -> AnyElement {
                 .text_xs()
                 .font_semibold()
                 .text_color(level_color)
-                .child(entry.level().label()),
+                .child(t(entry.level().label())),
         )
         .child(
             div()

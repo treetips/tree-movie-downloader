@@ -1,5 +1,6 @@
 //! ダウンロード実行の契約。
 
+use crate::tf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
@@ -109,11 +110,11 @@ pub(crate) fn terminal_feedback(event: &DownloadEvent) -> Option<TerminalFeedbac
     match event {
         DownloadEvent::Completed { url, .. } => Some(TerminalFeedback {
             success: true,
-            notification: Some(format!("ダウンロード完了: {url}")),
+            notification: Some(tf!("ダウンロード完了: {}", url)),
         }),
         DownloadEvent::Failed { url, .. } => Some(TerminalFeedback {
             success: false,
-            notification: Some(format!("ダウンロード失敗: {url}")),
+            notification: Some(tf!("ダウンロード失敗: {}", url)),
         }),
         DownloadEvent::Skipped { .. } => Some(TerminalFeedback {
             success: true,

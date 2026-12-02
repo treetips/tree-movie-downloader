@@ -1,5 +1,6 @@
 //! カスタムコーデック優先順位の共通エディタ。
 
+use crate::application::i18n::t;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -127,9 +128,15 @@ impl CodecPriorityEditor {
 
     fn labels(&self) -> Vec<&'static str> {
         if self.video {
-            VideoCodec::ALL.iter().map(|codec| codec.label()).collect()
+            VideoCodec::ALL
+                .iter()
+                .map(|codec| t(codec.label()))
+                .collect()
         } else {
-            AudioCodec::ALL.iter().map(|codec| codec.label()).collect()
+            AudioCodec::ALL
+                .iter()
+                .map(|codec| t(codec.label()))
+                .collect()
         }
     }
 

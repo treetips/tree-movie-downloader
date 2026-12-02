@@ -1,5 +1,7 @@
 //! アプリケーションのルートビュー。ツールバー、キュー、ログ、ステータスバーを組み立てる。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,7 +50,8 @@ use crate::presentation::download::queue_table::render_queue;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
 use crate::presentation::settings::page::{
-    SettingsPage, SettingsPageData, apply_theme, initial_wallpaper_source, load_settings_data,
+    SettingsPage, SettingsPageData, SettingsPageEvent, apply_theme, initial_wallpaper_source,
+    load_settings_data,
 };
 use crate::presentation::tools::bootstrap::{BootstrapPhase, ToolBootstrap};
 use crate::presentation::updates::controller::{
@@ -112,7 +115,7 @@ impl AppView {
                 if let Err(error) = result {
                     let _ = save_view.update_in(cx, |_, window, cx| {
                         window.push_notification(
-                            Notification::error(format!("設定を保存できませんでした: {error}")),
+                            Notification::error(tf!("設定を保存できませんでした: {}", error)),
                             cx,
                         );
                     });
@@ -173,7 +176,7 @@ impl AppView {
         });
         let add_quality = cx.new(|cx| {
             SelectState::new(
-                Quality::ALL.map(Quality::label).to_vec(),
+                Quality::ALL.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(DEFAULT_QUALITY.index())),
                 window,
                 cx,
@@ -183,7 +186,7 @@ impl AppView {
             SelectState::new(
                 VideoCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 Some(IndexPath::new(0)),
                 window,
@@ -192,7 +195,7 @@ impl AppView {
         });
         let add_audio_container = cx.new(|cx| {
             SelectState::new(
-                Container::AUDIO.map(Container::label).to_vec(),
+                Container::AUDIO.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(container_index(
                     &Container::AUDIO,
                     queue.read(cx).settings().audio_container(),
@@ -206,7 +209,7 @@ impl AppView {
             SelectState::new(
                 AudioCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 Some(IndexPath::new(0)),
                 window,
@@ -270,7 +273,7 @@ impl AppView {
             container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
         let add_video_container = cx.new(|cx| {
             SelectState::new(
-                Container::VIDEO.map(Container::label).to_vec(),
+                Container::VIDEO.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(video_container_index)),
                 window,
                 cx,
@@ -312,7 +315,7 @@ impl AppView {
                 let quality = Quality::ALL
                     .iter()
                     .copied()
-                    .find(|quality| quality.label() == *label)
+                    .find(|quality| t(quality.label()) == *label)
                     .unwrap_or(DEFAULT_QUALITY);
                 this.sync_add_container(quality, false, window, cx);
             },
@@ -474,6 +477,67 @@ impl AppView {
         cx.notify();
     }
 
+    /// 表示言語の変更を、各画面のプルダウンへ反映する。
+    fn relabel_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.add_quality.read(cx).selected_index(cx);
+        self.add_quality.update(cx, |state, cx| {
+            state.set_items(
+                Quality::ALL.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.add_video_container.read(cx).selected_index(cx);
+        self.add_video_container.update(cx, |state, cx| {
+            state.set_items(
+                Container::VIDEO.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.add_video_codec.read(cx).selected_index(cx);
+        self.add_video_codec.update(cx, |state, cx| {
+            state.set_items(
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| t(preset.label()))
+                    .collect(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.add_audio_container.read(cx).selected_index(cx);
+        self.add_audio_container.update(cx, |state, cx| {
+            state.set_items(
+                Container::AUDIO.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.add_audio_codec.read(cx).selected_index(cx);
+        self.add_audio_codec.update(cx, |state, cx| {
+            state.set_items(
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| t(preset.label()))
+                    .collect(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        self.quick_download
+            .update(cx, |view, cx| view.relabel_language(window, cx));
+        // 設定ページを再生成し、選択肢のラベルも新しい言語で作り直す。
+        self.settings_page = None;
+        cx.refresh_windows();
+        cx.notify();
+    }
+
     fn tools_ready(&self, cx: &App) -> bool {
         self.settings_ready && self.tool_bootstrap.read(cx).is_ready()
     }
@@ -506,8 +570,18 @@ impl AppView {
                 });
             }
         });
+        let language_subscription = cx.subscribe_in(
+            &page,
+            window,
+            |this, _, event: &SettingsPageEvent, window, cx| {
+                if matches!(event, SettingsPageEvent::LanguageChanged) {
+                    this.relabel_language(window, cx);
+                }
+            },
+        );
         self.settings_page = Some(page);
-        self._subscriptions.push(appearance_subscription);
+        self._subscriptions
+            .extend([appearance_subscription, language_subscription]);
         cx.notify();
     }
 
@@ -541,7 +615,9 @@ impl AppView {
     fn can_start_update(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.running(cx) {
             window.push_notification(
-                Notification::warning("実行中のダウンロードを停止してから更新を開始してください。"),
+                Notification::warning(t(
+                    "実行中のダウンロードを停止してから更新を開始してください。",
+                )),
                 cx,
             );
             return false;
@@ -677,14 +753,12 @@ impl AppView {
                         .small()
                         .text_color(dialog_cx.theme().danger),
                 )
-                .title("ダウンロードをキャンセルしますか？")
-                .description(format!(
-                    "中断した{count}件をキャンセルします。部分ファイルは削除されます。取得中・待機中・完了・失敗・スキップの項目とダウンロード済みのファイルは残ります。"
-                ))
+                .title(t("ダウンロードをキャンセルしますか？"))
+                .description(tf!("中断した{}件をキャンセルします。部分ファイルは削除されます。取得中・待機中・完了・失敗・スキップの項目とダウンロード済みのファイルは残ります。", count))
                 .show_cancel(true)
                 .centered()
-                .ok_text("キャンセルする")
-                .cancel_text("やめる")
+                .ok_text(t("キャンセルする"))
+                .cancel_text(t("やめる"))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     downloads.update(cx, |manager, cx| {
@@ -715,7 +789,7 @@ impl AppView {
 
     fn open_add_urls_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running(cx) {
-            window.push_notification(Notification::warning("実行中はURLを追加できません"), cx);
+            window.push_notification(Notification::warning(t("実行中はURLを追加できません")), cx);
             return;
         }
         self.url_input
@@ -776,7 +850,7 @@ impl AppView {
             }
 
             dialog
-                .title("URLを追加")
+                .title(t("URLを追加"))
                 .width(px(960.))
                 .centered()
                 .child(
@@ -786,7 +860,7 @@ impl AppView {
                             div()
                                 .text_sm()
                                 .font_medium()
-                                .child("URLを複数行入力すると一気にダウンロードキューに登録できます"),
+                                .child(t("URLを複数行入力すると一気にダウンロードキューに登録できます")),
                         )
                         .child(Textarea::new(&textarea).h(px(150.)))
                         .child(
@@ -797,7 +871,7 @@ impl AppView {
                                         .w(px(180.))
                                         .min_w_0()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("画質"))
+                                        .child(div().text_xs().font_medium().child(t("画質")))
                                         .child(Select::new(&add_quality_select).w_full()),
                                 ),
                         )
@@ -821,7 +895,7 @@ impl AppView {
                                         .flex_1()
                                         .min_w_0()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("映像コンテナ"))
+                                        .child(div().text_xs().font_medium().child(t("映像コンテナ")))
                                         .child(Select::new(&add_video_container_select).w_full())
                                         .child(
                                             div()
@@ -846,7 +920,7 @@ impl AppView {
                                         .h_full()
                                         .justify_start()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("映像コーデック"))
+                                        .child(div().text_xs().font_medium().child(t("映像コーデック")))
                                         .child(Select::new(&add_video_codec_select).w_full())
                                         .child(
                                             v_flex()
@@ -908,7 +982,7 @@ impl AppView {
                                         .flex_1()
                                         .min_w_0()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                        .child(div().text_xs().font_medium().child(t("音声コンテナ")))
                                         .child(Select::new(&add_audio_container_select).w_full())
                                         .child(
                                             div()
@@ -933,7 +1007,7 @@ impl AppView {
                                         .h_full()
                                         .justify_start()
                                         .gap_1()
-                                        .child(div().text_xs().font_medium().child("音声コーデック"))
+                                        .child(div().text_xs().font_medium().child(t("音声コーデック")))
                                         .child(Select::new(&add_audio_codec_select).w_full())
                                         .child(
                                             v_flex()
@@ -984,15 +1058,15 @@ impl AppView {
                                     div()
                                         .text_xs()
                                         .font_medium()
-                                        .child("ダウンロード先"),
+                                        .child(t("ダウンロード先")),
                                 )
                                 .child(
                                     Select::new(&add_destination_select)
                                         .w_full()
                                         .icon(IconName::Search)
-                                        .search_placeholder("保存先を検索")
+                                        .search_placeholder(t("保存先を検索"))
                                         .highlight_matches(true)
-                                        .accessibility_label("ダウンロード先"),
+                                        .accessibility_label(t("ダウンロード先")),
                                 ),
                         )
                         .child(
@@ -1003,7 +1077,7 @@ impl AppView {
                                         .text_xs()
                                         .text_color(dialog_cx.theme().muted_foreground)
                                         .child(
-                                            "http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。動画URLに list= が付いている場合は、その動画だけをダウンロードします。同じURLは重複して追加できません。",
+                                            t("http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。動画URLに list= が付いている場合は、その動画だけをダウンロードします。同じURLは重複して追加できません。"),
                                         ),
                                 )
                                 .child(
@@ -1011,7 +1085,7 @@ impl AppView {
                                         .text_xs()
                                         .text_color(dialog_cx.theme().muted_foreground)
                                         .child(
-                                            "選択した画質・音質・コンテナ・ダウンロード先が、入力したすべてのURLに適用されます。画質で「映像なし」を選ぶと、コンテナは音声用（m4a・mp3・opus・flac）に切り替わります。",
+                                            t("選択した画質・音質・コンテナ・ダウンロード先が、入力したすべてのURLに適用されます。画質で「映像なし」を選ぶと、コンテナは音声用（m4a・mp3・opus・flac）に切り替わります。"),
                                         ),
                                 ),
                         ),
@@ -1023,17 +1097,17 @@ impl AppView {
                         .gap_2()
                         .child(
                             Button::new("cancel-add")
-                                .label("キャンセル")
+                                .label(t("キャンセル"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("confirm-add")
                                 .primary()
-                                .label("キューに追加")
+                                .label(t("キューに追加"))
                                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                                     if confirm_view.read(cx).running(cx) {
                                         window.push_notification(
-                                            Notification::warning("実行中はURLを追加できません"),
+                                            Notification::warning(t("実行中はURLを追加できません")),
                                             cx,
                                         );
                                         return;
@@ -1042,7 +1116,7 @@ impl AppView {
                                     if value.trim().is_empty() {
                                         window.push_notification(
                                             Notification::warning(
-                                                "http:// または https:// で始まるURLを1行に1件入力してください",
+                                                t("http:// または https:// で始まるURLを1行に1件入力してください"),
                                             ),
                                             cx,
                                         );
@@ -1141,7 +1215,7 @@ impl AppView {
                                     if added == 0 {
                                         window.push_notification(
                                             Notification::warning(
-                                                "追加できるURLがありません。URLの形式や重複を確認してください。",
+                                                t("追加できるURLがありません。URLの形式や重複を確認してください。"),
                                             ),
                                             cx,
                                         );
@@ -1153,9 +1227,7 @@ impl AppView {
                                     });
                                     window.close_dialog(cx);
                                     window.push_notification(
-                                        Notification::success(format!(
-                                            "{added}件をキューに追加しました。画質などを確認して「開始する」を押してください。"
-                                        )),
+                                        Notification::success(tf!("{}件をキューに追加しました。画質などを確認して「開始する」を押してください。", added)),
                                         cx,
                                     );
                                 }),
@@ -1176,7 +1248,7 @@ impl AppView {
     ) {
         let settings = *self.queue.read(cx).settings();
         let selected = container_index(&Container::VIDEO, settings.container(), DEFAULT_CONTAINER);
-        let labels: Vec<&'static str> = Container::VIDEO.iter().map(|c| c.label()).collect();
+        let labels: Vec<&'static str> = Container::VIDEO.iter().map(|c| t(c.label())).collect();
         self.add_video_container.update(cx, |state, cx| {
             state.set_items(labels, window, cx);
             state.set_selected_index(Some(IndexPath::new(selected)), window, cx);
@@ -1185,7 +1257,7 @@ impl AppView {
             state.set_items(
                 VideoCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 window,
                 cx,
@@ -1202,7 +1274,11 @@ impl AppView {
             );
         });
         self.add_audio_container.update(cx, |state, cx| {
-            state.set_items(Container::AUDIO.map(Container::label).to_vec(), window, cx);
+            state.set_items(
+                Container::AUDIO.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
             state.set_selected_index(
                 Some(IndexPath::new(container_index(
                     &Container::AUDIO,
@@ -1217,7 +1293,7 @@ impl AppView {
             state.set_items(
                 AudioCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 window,
                 cx,
@@ -1252,19 +1328,19 @@ impl AppView {
                         .small()
                         .text_color(dialog_cx.theme().danger),
                 )
-                .title("キューを空にしますか？")
+                .title(t("キューを空にしますか？"))
                 .description(
-                    "待機中・失敗・完了を含むすべての項目がキューから削除されます。ダウンロード済みのファイルは削除されません。",
+                    t("待機中・失敗・完了を含むすべての項目がキューから削除されます。ダウンロード済みのファイルは削除されません。"),
                 )
                 .show_cancel(true)
                 .centered()
-                .ok_text("空にする")
-                .cancel_text("キャンセル")
+                .ok_text(t("空にする"))
+                .cancel_text(t("キャンセル"))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
                     if confirm_view.read(cx).running(cx) {
                         window.push_notification(
-                            Notification::warning("実行中はキューを空にできません"),
+                            Notification::warning(t("実行中はキューを空にできません")),
                             cx,
                         );
                         return false;
@@ -1294,7 +1370,7 @@ impl AppView {
             .child(self.nav_button(
                 "nav-batch",
                 Page::Batch,
-                "一括ダウンロード",
+                t("一括ダウンロード"),
                 IconName::ListVideo,
                 page,
                 cx,
@@ -1302,7 +1378,7 @@ impl AppView {
             .child(self.nav_button(
                 "nav-quick",
                 Page::Quick,
-                "かんたんダウンロード",
+                t("かんたんダウンロード"),
                 IconName::Zap,
                 page,
                 cx,
@@ -1310,7 +1386,7 @@ impl AppView {
             .child(self.nav_button(
                 "nav-settings",
                 Page::Settings,
-                "設定",
+                t("設定"),
                 IconName::Settings2,
                 page,
                 cx,
@@ -1333,7 +1409,7 @@ impl AppView {
             .icon(Icon::new(icon).small())
             .label(label)
             .accessibility_label(if target == current {
-                format!("{label}（現在の画面）")
+                tf!("{}（現在の画面）", label)
             } else {
                 label.to_string()
             })
@@ -1389,13 +1465,13 @@ impl AppView {
     fn render_about_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let yt_dlp_version = self.tool_versions[0]
             .clone()
-            .unwrap_or_else(|| "未取得".to_string());
+            .unwrap_or_else(|| t("未取得").to_string());
         let ffmpeg_version = self.tool_versions[1]
             .clone()
-            .unwrap_or_else(|| "未取得".to_string());
+            .unwrap_or_else(|| t("未取得").to_string());
         let deno_version = self.tool_versions[2]
             .clone()
-            .unwrap_or_else(|| "未取得".to_string());
+            .unwrap_or_else(|| t("未取得").to_string());
         let (update_state, library_state, checking, installing) = {
             let controller = self.update_controller.read(cx);
             (
@@ -1411,14 +1487,14 @@ impl AppView {
             UpdateState::Available(_) => Button::new("install-app-update-about")
                 .primary()
                 .flex_1()
-                .label("インストール")
+                .label(t("インストール"))
                 .disabled(checking || installing)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_app_update_dialog(window, cx);
                 })),
             _ => Button::new("check-update")
                 .flex_1()
-                .label("アップデートを確認")
+                .label(t("アップデートを確認"))
                 .loading(checking)
                 .disabled(checking || installing)
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1430,9 +1506,9 @@ impl AppView {
                 Button::new("relaunch-app-update-about")
                     .success()
                     .flex_1()
-                    .label("再起動")
+                    .label(t("再起動"))
                     .disabled(self.running(cx) || checking || installing)
-                    .tooltip("ダウンロード中は再起動できません")
+                    .tooltip(t("ダウンロード中は再起動できません"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.update_controller
                             .update(cx, |controller, cx| controller.relaunch(window, cx));
@@ -1441,7 +1517,7 @@ impl AppView {
             UpdateState::Failed(_) => Some(
                 Button::new("retry-app-update-about")
                     .flex_1()
-                    .label("再実行")
+                    .label(t("再実行"))
                     .disabled(checking || installing)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.retry_app_update(window, cx);
@@ -1454,7 +1530,7 @@ impl AppView {
                 Button::new("install-library-update-about")
                     .primary()
                     .flex_1()
-                    .label("インストール")
+                    .label(t("インストール"))
                     .disabled(checking || installing)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_library_update_dialog(window, cx);
@@ -1463,7 +1539,7 @@ impl AppView {
             LibraryUpdateState::Failed(_) => Some(
                 Button::new("retry-library-update-about")
                     .flex_1()
-                    .label("再実行")
+                    .label(t("再実行"))
                     .disabled(checking || installing)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.retry_library_update(window, cx);
@@ -1484,7 +1560,7 @@ impl AppView {
                         .px_6()
                         .py_8()
                         .child(about_section(
-                            "アプリケーション",
+                            t("アプリケーション"),
                             v_flex()
                                 .gap_2()
                                 .child(
@@ -1501,7 +1577,7 @@ impl AppView {
                                             div().text_xl().font_semibold().child(APP_DISPLAY_NAME),
                                         ),
                                 )
-                                .child(about_row("バージョン", APP_VERSION.to_string(), cx))
+                                .child(about_row(t("バージョン"), APP_VERSION.to_string(), cx))
                                 .child(about_row(
                                     "GitHub",
                                     Link::new("about-github")
@@ -1521,7 +1597,7 @@ impl AppView {
                         ))
                         .child(Separator::horizontal())
                         .child(about_section(
-                            "アップデート",
+                            t("アップデート"),
                             v_flex()
                                 .gap_4()
                                 .child(
@@ -1534,29 +1610,27 @@ impl AppView {
                                         .flex_1()
                                         .min_w_0()
                                         .gap_2()
-                                        .child(div().text_sm().font_medium().child("アプリ更新"))
+                                        .child(div().text_sm().font_medium().child(t("アプリ更新")))
                                         .children(match &update_state {
                                     UpdateState::Idle => None,
                                     UpdateState::Checking => Some(
                                         Alert::info(
                                             "about-app-update-alert",
-                                            "アプリの更新を確認しています…",
+                                            t("アプリの更新を確認しています…"),
                                         )
                                         .w_full(),
                                     ),
                                     UpdateState::UpToDate => Some(
                                         Alert::success(
                                             "about-app-update-alert",
-                                            "アプリは最新です。",
+                                            t("アプリは最新です。"),
                                         )
                                         .w_full(),
                                     ),
                                     UpdateState::CheckFailed(message) => Some(
                                         Alert::error(
                                             "about-app-update-alert",
-                                            format!(
-                                                "アプリの更新を確認できませんでした。{message}"
-                                            ),
+                                            tf!("アプリの更新を確認できませんでした。{}", message),
                                         )
                                         .w_full(),
                                     ),
@@ -1570,23 +1644,21 @@ impl AppView {
                                     UpdateState::Installing(phase) => Some(
                                         Alert::info(
                                             "about-app-update-alert",
-                                            format!("アプリをインストール中: {}", phase.label()),
+                                            tf!("アプリをインストール中: {}", t(phase.label().as_str())),
                                         )
                                         .w_full(),
                                     ),
                                     UpdateState::Installed { .. } => Some(
                                         Alert::success(
                                             "about-app-update-alert",
-                                            APP_UPDATE_COMPLETED_MESSAGE,
+                                            t(APP_UPDATE_COMPLETED_MESSAGE),
                                         )
                                         .w_full(),
                                     ),
                                     UpdateState::Failed(message) => Some(
                                         Alert::error(
                                             "about-app-update-alert",
-                                            format!(
-                                                "アプリのインストールに失敗しました。{message}"
-                                            ),
+                                            tf!("アプリのインストールに失敗しました。{}", message),
                                         )
                                         .w_full(),
                                     ),
@@ -1597,36 +1669,34 @@ impl AppView {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_2()
-                                    .child(div().text_sm().font_medium().child("ライブラリ更新"))
+                                    .child(div().text_sm().font_medium().child(t("ライブラリ更新")))
                                     .children(match &library_state {
                                     LibraryUpdateState::Idle => None,
                                     LibraryUpdateState::Checking => Some(
                                         Alert::info(
                                             "about-library-update-alert",
-                                            "ライブラリの更新を確認しています…",
+                                            t("ライブラリの更新を確認しています…"),
                                         )
                                         .w_full(),
                                     ),
                                     LibraryUpdateState::UpToDate => Some(
                                         Alert::success(
                                             "about-library-update-alert",
-                                            "ライブラリは最新です。",
+                                            t("ライブラリは最新です。"),
                                         )
                                         .w_full(),
                                     ),
                                     LibraryUpdateState::CheckFailed(message) => Some(
                                         Alert::error(
                                             "about-library-update-alert",
-                                            format!(
-                                                "ライブラリの更新を確認できませんでした。{message}"
-                                            ),
+                                            tf!("ライブラリの更新を確認できませんでした。{}", message),
                                         )
                                         .w_full(),
                                     ),
                                     LibraryUpdateState::Available(entries) => Some(
                                         Alert::warning(
                                             "about-library-update-alert",
-                                            format!(
+                                            tf!(
                                                 "{} をアップデートできます。",
                                                 entries
                                                     .iter()
@@ -1643,19 +1713,14 @@ impl AppView {
                                     LibraryUpdateState::Installing(phase) => Some(
                                         Alert::info(
                                             "about-library-update-alert",
-                                            format!(
-                                                "ライブラリをインストール中: {}",
-                                                phase.label()
-                                            ),
+                                            tf!("ライブラリをインストール中: {}", phase.label()),
                                         )
                                         .w_full(),
                                     ),
                                     LibraryUpdateState::Failed(message) => Some(
                                         Alert::error(
                                             "about-library-update-alert",
-                                            format!(
-                                                "ライブラリのインストールに失敗しました。{message}"
-                                            ),
+                                            tf!("ライブラリのインストールに失敗しました。{}", message),
                                         )
                                         .w_full(),
                                     ),
@@ -1745,9 +1810,14 @@ impl AppView {
                             .loading(true)
                             .size_5()
                             .color(color)
-                            .accessibility_label("アップデートを確認中"),
+                            .accessibility_label(t("アップデートを確認中")),
                     )
-                    .child(div().text_sm().font_medium().child("アップデートを確認中"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_medium()
+                            .child(t("アップデートを確認中")),
+                    )
                     .into_any_element(),
             )
         } else if let Some((label, percent, color)) = match (&state, &library_state) {
@@ -1770,7 +1840,7 @@ impl AppView {
                         .value(percent.unwrap_or(0.0))
                         .size_5()
                         .color(color)
-                        .accessibility_label("アップデートのインストール進捗"),
+                        .accessibility_label(t("アップデートのインストール進捗")),
                 )
                 .child(div().text_sm().font_medium().child(label));
             if let Some(percent) = percent {
@@ -1796,11 +1866,11 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .child(Self::update_status_icon(IconName::CircleAlert, color))
-                    .child(div().text_sm().font_medium().child("インストールに失敗"))
+                    .child(div().text_sm().font_medium().child(t("インストールに失敗")))
                     .child(
                         Self::update_action_button(
                             "retry-update-title",
-                            "再実行",
+                            t("再実行"),
                             ButtonVariant::Danger,
                         )
                         .disabled(self.running(cx))
@@ -1824,16 +1894,16 @@ impl AppView {
                         div()
                             .text_sm()
                             .font_medium()
-                            .child("アップデートが完了しました"),
+                            .child(t("アップデートが完了しました")),
                     )
                     .child(
                         Self::update_action_button(
                             "relaunch-update-title",
-                            "再起動",
+                            t("再起動"),
                             ButtonVariant::Success,
                         )
                         .disabled(self.running(cx))
-                        .tooltip("ダウンロード中は再起動できません")
+                        .tooltip(t("ダウンロード中は再起動できません"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.update_controller
                                 .update(cx, |controller, cx| controller.relaunch(window, cx));
@@ -1855,7 +1925,7 @@ impl AppView {
                     .child(
                         Self::update_action_button(
                             "update-area-install",
-                            "インストール",
+                            t("インストール"),
                             ButtonVariant::Primary,
                         )
                         .disabled(self.running(cx))
@@ -1881,7 +1951,7 @@ impl AppView {
                         div()
                             .text_sm()
                             .font_medium()
-                            .child("アップデートは有りません"),
+                            .child(t("アップデートは有りません")),
                     )
                     .child(self.update_close_button(cx))
                     .into_any_element(),
@@ -1920,8 +1990,8 @@ impl AppView {
             )
             .rounded_full()
             .p_0()
-            .tooltip("閉じる")
-            .accessibility_label("閉じる")
+            .tooltip(t("閉じる"))
+            .accessibility_label(t("閉じる"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.update_controller
                     .update(cx, |controller, cx| controller.dismiss_notification(cx));
@@ -1966,7 +2036,7 @@ impl AppView {
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("配布情報を確認しています…"),
+                        .child(t("配布情報を確認しています…")),
                 )
                 .into_any_element(),
             BootstrapPhase::Downloading {
@@ -1994,7 +2064,7 @@ impl AppView {
                                 div()
                                     .text_sm()
                                     .font_medium()
-                                    .child(format!("{tool} をダウンロードしています")),
+                                    .child(tf!("{} をダウンロードしています", tool)),
                             )
                             .child(
                                 div()
@@ -2007,7 +2077,7 @@ impl AppView {
                         Progress::new(("tools-download", *step))
                             .value(percent)
                             .loading(total.is_none())
-                            .accessibility_label("ツールのダウンロード進捗"),
+                            .accessibility_label(t("ツールのダウンロード進捗")),
                     )
                     .child(
                         div()
@@ -2027,7 +2097,7 @@ impl AppView {
                             div()
                                 .text_sm()
                                 .font_medium()
-                                .child(format!("{tool} を配置しています…")),
+                                .child(tf!("{} を配置しています…", tool)),
                         )
                         .child(
                             div()
@@ -2039,7 +2109,7 @@ impl AppView {
                 .child(
                     Progress::new(("tools-install", *step))
                         .loading(true)
-                        .accessibility_label("ツールの配置進捗"),
+                        .accessibility_label(t("ツールの配置進捗")),
                 )
                 .into_any_element(),
             BootstrapPhase::Failed(message) => v_flex()
@@ -2063,7 +2133,7 @@ impl AppView {
                                 .text_sm()
                                 .font_medium()
                                 .text_color(cx.theme().danger)
-                                .child("準備に失敗しました"),
+                                .child(t("準備に失敗しました")),
                         ),
                 )
                 .child(div().text_sm().child(message.clone()))
@@ -2071,7 +2141,7 @@ impl AppView {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("ネットワーク接続を確認して、再試行してください。"),
+                        .child(t("ネットワーク接続を確認して、再試行してください。")),
                 )
                 .into_any_element(),
             BootstrapPhase::Ready => h_flex().into_any_element(),
@@ -2080,7 +2150,7 @@ impl AppView {
         let retry = failed.then(|| {
             Button::new("retry-tools")
                 .primary()
-                .label("再試行")
+                .label(t("再試行"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.tool_bootstrap.update(cx, |bootstrap, cx| {
                         bootstrap.retry(cx);
@@ -2126,14 +2196,14 @@ impl AppView {
                                     div()
                                         .text_lg()
                                         .font_semibold()
-                                        .child("動画ツールを準備しています"),
+                                        .child(t("動画ツールを準備しています")),
                                 )
                                 .child(
                                     div()
                                         .text_sm()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(
-                                            "yt-dlp・ffmpeg・Deno のうち、未準備・更新対象のツールを GitHub Releases から取得します。日常の更新確認とは分けて扱い、更新の自動インストールはしません。",
+                                            t("yt-dlp・ffmpeg・Deno のうち、未準備・更新対象のツールを GitHub Releases から取得します。日常の更新確認とは分けて扱い、更新の自動インストールはしません。"),
                                         ),
                                 ),
                         ),
@@ -2147,7 +2217,7 @@ impl AppView {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("準備が完了すると自動的にメイン画面へ進みます。"),
+                                .child(t("準備が完了すると自動的にメイン画面へ進みます。")),
                         )
                         .children(retry),
                 ),
@@ -2189,8 +2259,8 @@ impl AppView {
             .child(
                 Button::new("start-queue")
                     .icon(IconName::Play)
-                    .label("開始する")
-                    .tooltip("待機中・一時停止のキューを開始します。")
+                    .label(t("開始する"))
+                    .tooltip(t("待機中・一時停止のキューを開始します。"))
                     .disabled(!can_start)
                     .when(can_start, |this| this.primary().large().font_semibold())
                     .on_click(cx.listener(|this, _, _, cx| this.start_pending(cx))),
@@ -2198,9 +2268,9 @@ impl AppView {
             .child(
                 Button::new("suspend-queue")
                     .icon(IconName::Pause)
-                    .label("中断する")
+                    .label(t("中断する"))
                     .tooltip(
-                        "全てのダウンロード処理を一時中断します。\n中断したキューは再開することができます。",
+                        t("全てのダウンロード処理を一時中断します。\n中断したキューは再開することができます。"),
                     )
                     .disabled(!can_suspend)
                     .on_click(cx.listener(|this, _, _, cx| this.pause_all_downloads(cx))),
@@ -2210,9 +2280,9 @@ impl AppView {
                     .outline()
                     .danger()
                     .icon(IconName::X)
-                    .label("キャンセルする")
+                    .label(t("キャンセルする"))
                     .tooltip(
-                        "中断したキューを対象に、\nダウンロード時に作成された一時ファイルを極力削除してキューから削除します。",
+                        t("中断したキューを対象に、\nダウンロード時に作成された一時ファイルを極力削除してキューから削除します。"),
                     )
                     .disabled(!can_cancel)
                     .on_click(
@@ -2224,9 +2294,9 @@ impl AppView {
             .child(
                 Button::new("clear-queue")
                     .icon(IconName::ListX)
-                    .label("キューを空にする")
+                    .label(t("キューを空にする"))
                     .tooltip(
-                        "キューの状態に関わらず全削除します。\n中断した場合は一時ファイルが残る場合があります。",
+                        t("キューの状態に関わらず全削除します。\n中断した場合は一時ファイルが残る場合があります。"),
                     )
                     .disabled(!can_clear)
                     .when(can_clear, |this| this.text_color(clear_color))
@@ -2242,11 +2312,11 @@ impl AppView {
 
         Button::new(id)
             .icon(IconName::Plus)
-            .label("URLを追加…")
+            .label(t("URLを追加…"))
             .tooltip(if running {
-                "実行中はURLを追加できません"
+                t("実行中はURLを追加できません")
             } else {
-                "URLを追加（⌘N）"
+                t("URLを追加（⌘N）")
             })
             .disabled(!can_add)
             .when(can_add, |this| {
@@ -2303,14 +2373,14 @@ impl AppView {
                                 div()
                                     .text_sm()
                                     .font_semibold()
-                                    .child(format!("{total}件のキュー")),
+                                    .child(tf!("{}件のキュー", total)),
                             ),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("{completed}/{total} 完了")),
+                            .child(tf!("{}/{} 完了", completed, total)),
                     )
                     .child(
                         div().flex_1().min_w_0().child(
@@ -2341,7 +2411,7 @@ impl AppView {
                                 cx.theme().muted_foreground
                             })
                             .child(if finished {
-                                "終了".to_string()
+                                t("終了").to_string()
                             } else {
                                 format!("{overall:.0}%")
                             }),
@@ -2369,9 +2439,9 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (status_color, status_label) = if running {
-            (cx.theme().success, "実行中")
+            (cx.theme().success, t("実行中"))
         } else {
-            (cx.theme().muted_foreground, "待機中")
+            (cx.theme().muted_foreground, t("待機中"))
         };
 
         let center = match active_url {
@@ -2379,21 +2449,21 @@ impl AppView {
                 .max_w(px(560.))
                 .truncate()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("{active_count}サイトで取得中: {url}"))
+                .child(tf!("{}サイトで取得中: {}", active_count, url))
                 .into_any_element(),
             Some(url) => div()
                 .max_w(px(560.))
                 .truncate()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("取得中: {url}"))
+                .child(tf!("取得中: {}", url))
                 .into_any_element(),
             None if total == 0 => div()
                 .text_color(cx.theme().muted_foreground)
-                .child("キューは空です")
+                .child(t("キューは空です"))
                 .into_any_element(),
             None => div()
                 .text_color(cx.theme().muted_foreground)
-                .child("待機中")
+                .child(t("待機中"))
                 .into_any_element(),
         };
 
@@ -2406,9 +2476,9 @@ impl AppView {
                     .child(div().font_medium().child(status_label)),
             )
             .left(Separator::vertical())
-            .left(format!("完了 {completed} / {total}"))
+            .left(tf!("完了 {} / {}", completed, total))
             .left(Separator::vertical())
-            .left(format!("失敗 {failed}"))
+            .left(tf!("失敗 {}", failed))
             .child(center)
     }
 }
@@ -2425,7 +2495,7 @@ fn render_empty_queue(running: bool, cx: &mut Context<AppView>) -> impl IntoElem
                 .size_10()
                 .text_color(cx.theme().muted_foreground),
         )
-        .child(div().text_sm().font_medium().child("キューは空です"))
+        .child(div().text_sm().font_medium().child(t("キューは空です")))
         .child(AppView::add_urls_button("empty-add-urls", running, cx))
 }
 
@@ -2448,7 +2518,7 @@ pub(crate) const APP_UPDATE_COMPLETED_MESSAGE: &str =
     "アプリの更新が完了しました。再起動すると適用されます。";
 
 pub(crate) fn app_update_available_message(version: &str) -> String {
-    format!("アプリを v{version} にアップデートできます。")
+    tf!("アプリを v{} にアップデートできます。", version)
 }
 
 fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> impl IntoElement {
@@ -2515,7 +2585,7 @@ impl AppView {
                     } else if let WallpaperSource::User(path) = &source_for_load {
                         decoder.decode_user(path)
                     } else {
-                        Err("壁紙画像を読み込めませんでした。".to_string())
+                        Err(t("壁紙画像を読み込めませんでした。").to_string())
                     };
                     data.map(wallpaper_image_from_data)
                 })
@@ -2632,7 +2702,7 @@ impl Render for AppView {
                         .size_full()
                         .items_center()
                         .justify_center()
-                        .child("設定を読み込んでいます…")
+                        .child(t("設定を読み込んでいます…"))
                         .into_any_element()
                 }
             }
