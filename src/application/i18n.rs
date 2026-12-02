@@ -43,6 +43,11 @@ pub fn text(language: Language, japanese: &str) -> &str {
 /// プレースホルダー `{}` を引数で順に置き換えながら翻訳する。
 pub fn format_t(japanese: &str, args: &[&dyn std::fmt::Display]) -> String {
     let template = t(japanese);
+    debug_assert_eq!(
+        template.matches("{}").count(),
+        args.len(),
+        "翻訳文と引数の数が一致しません: {japanese}"
+    );
     let mut output = String::with_capacity(template.len() + 64);
     let mut rest = template;
     let mut index = 0;
@@ -209,8 +214,8 @@ fn english(japanese: &str) -> &str {
         }
         "その他" => "Other",
         "待機中" => "Pending",
-        "取得中" => "Downloading",
-        "一時停止" => "Paused",
+        "取得中" => "Fetching",
+        "一時停止する" => "Pause",
         "完了" => "Completed",
         "失敗" => "Failed",
         "スキップ" => "Skipped",
@@ -535,6 +540,9 @@ fn english(japanese: &str) -> &str {
         "キューを開始しました（サイトごとに1件ずつ処理）" => {
             "Queue started (one item at a time per site)"
         }
+        "{} の取得を開始しました（画面確認用の状態）" => {
+            "Started fetching {} (status preview)"
+        }
         "[{}] {} の取得を開始しました（画面確認用の状態）" => {
             "[{}] Started fetching {} (status preview)"
         }
@@ -635,10 +643,7 @@ mod tests {
     #[test]
     fn format_t_replaces_placeholders_in_order() {
         assert_eq!(format_t("{}件のキュー", &[&3]), "3件のキュー");
-        assert_eq!(
-            format_t("{}件のキュー", &[&3]),
-            text(Language::Japanese, "{}件のキュー").replace("{}", "3")
-        );
+        assert_eq!(format_t("{}件のキュー", &[&3]), "3件のキュー");
     }
 
     #[test]

@@ -13,11 +13,10 @@ use std::borrow::Cow;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-use crate::application::i18n::{set_language, t};
+use crate::application::i18n::set_language;
 use crate::composition::build_services;
-use crate::domain::app::APP_NAME;
 use crate::presentation::app_view::{
-    AddUrls, AppView, CheckForUpdates, QuitApp, RetryFailed, StartOrPause,
+    AddUrls, AppView, CheckForUpdates, QuitApp, RetryFailed, StartOrPause, app_menus,
 };
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/images/icon-tree-01.png");
@@ -136,11 +135,7 @@ fn main() {
                 KeyBinding::new("cmd-q", QuitApp, None),
             ]);
 
-            cx.set_menus([Menu::new(APP_NAME).items([
-                MenuItem::action(t("アップデートを確認"), CheckForUpdates),
-                MenuItem::separator(),
-                MenuItem::action(t("終了"), QuitApp),
-            ])]);
+            cx.set_menus(app_menus());
 
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(

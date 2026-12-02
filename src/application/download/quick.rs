@@ -19,7 +19,7 @@ impl QuickAction {
         match self {
             Self::Start => t("ダウンロード"),
             Self::Redownload => t("再ダウンロード"),
-            Self::Pause => t("一時停止"),
+            Self::Pause => t("一時停止する"),
             Self::Resume => t("再開"),
             Self::StartQueued => t("開始"),
             Self::Retry => t("再試行"),

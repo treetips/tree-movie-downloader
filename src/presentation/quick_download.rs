@@ -1197,7 +1197,7 @@ impl QuickDownloadView {
                             .large()
                             .font_semibold()
                             .w_full()
-                            .label(t(action.label()))
+                            .label(action.label())
                             .tooltip(if updating {
                                 t("更新処理中は開始できません")
                             } else if other_running {
@@ -1500,7 +1500,7 @@ mod tests {
     fn action_labels_follow_the_current_job() {
         assert_eq!(QuickAction::Start.label(), "ダウンロード");
         assert_eq!(QuickAction::Redownload.label(), "再ダウンロード");
-        assert_eq!(QuickAction::Pause.label(), "一時停止");
+        assert_eq!(QuickAction::Pause.label(), "一時停止する");
         assert_eq!(QuickAction::Resume.label(), "再開");
         assert_eq!(QuickAction::StartQueued.label(), "開始");
         assert_eq!(QuickAction::Retry.label(), "再試行");

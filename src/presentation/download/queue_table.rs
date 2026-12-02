@@ -314,14 +314,14 @@ fn site_section(
     let log_panel = v_flex()
         .id(SharedString::from(format!(
             "site-log-panel-{}",
-            t(site.label())
+            site.label()
         )))
         .w_full()
         .child(
             h_flex()
                 .id(SharedString::from(format!(
                     "site-log-toggle-{}",
-                    t(site.label())
+                    site.label()
                 )))
                 .w_full()
                 .items_center()
@@ -351,7 +351,7 @@ fn site_section(
                 .child(
                     Button::new(SharedString::from(format!(
                         "site-log-clear-{}",
-                        t(site.label())
+                        site.label()
                     )))
                     .ghost()
                     .xsmall()
@@ -382,7 +382,7 @@ fn site_section(
                 div()
                     .id(SharedString::from(format!(
                         "site-log-scroll-{}",
-                        t(site.label())
+                        site.label()
                     )))
                     .max_h(px(180.))
                     .overflow_y_scroll()

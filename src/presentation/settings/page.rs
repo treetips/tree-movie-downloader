@@ -368,6 +368,7 @@ impl SettingsPage {
                 };
                 this.settings.language = Language::from_index(index.row);
                 crate::application::i18n::set_language(this.settings.language);
+                this.relabel_language(window, cx);
                 this.save(window, cx);
                 cx.emit(SettingsPageEvent::LanguageChanged);
                 cx.refresh_windows();
@@ -558,6 +559,59 @@ impl SettingsPage {
                 destination_subscription,
             ],
         }
+    }
+
+    /// 表示言語の変更を、プルダウンの選択肢へ反映する。
+    pub fn relabel_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Self::replace_select_items(
+            &self.language_select,
+            Language::ALL
+                .iter()
+                .map(|language| SharedString::from(t(language.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        let mut wallpaper_labels = vec![SharedString::from(t("背景無し"))];
+        wallpaper_labels.extend(
+            self.wallpapers
+                .iter()
+                .map(|wallpaper| SharedString::from(wallpaper.label.clone())),
+        );
+        Self::replace_select_items(&self.wallpaper_select, wallpaper_labels, window, cx);
+        Self::replace_select_items(
+            &self.interval_select,
+            ShuffleInterval::ALL
+                .iter()
+                .map(|interval| SharedString::from(t(interval.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        Self::replace_select_items(
+            &self.cookie_select,
+            CookieBrowser::ALL
+                .iter()
+                .map(|browser| SharedString::from(t(browser.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// 選択中インデックスを保ったまま、プルダウンの選択肢を差し替える。
+    fn replace_select_items(
+        select: &Entity<SelectState<Vec<SharedString>>>,
+        labels: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = select.read(cx).selected_index(cx);
+        select.update(cx, |state, cx| {
+            state.set_items(labels, window, cx);
+            state.set_selected_index(selected, window, cx);
+        });
     }
 
     /// システムの外観が変わったとき、自動モードならテーマを追従させる。

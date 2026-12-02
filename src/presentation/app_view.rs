@@ -36,7 +36,7 @@ use crate::application::settings::{
 };
 use crate::application::tools::{DENO, FFMPEG, YT_DLP};
 use crate::application::wallpaper::WallpaperDecoder;
-use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
+use crate::domain::app::{APP_DISPLAY_NAME, APP_NAME, APP_VERSION};
 use crate::domain::download::{
     AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
     ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index,
@@ -60,6 +60,15 @@ use crate::presentation::updates::controller::{
 use crate::presentation::wallpaper::{WallpaperState, wallpaper_image_from_data, wallpaper_layer};
 
 gpui_kit::actions!([AddUrls, StartOrPause, RetryFailed, CheckForUpdates, QuitApp]);
+
+/// メニューバーを現在の表示言語で組み立てる。
+pub(crate) fn app_menus() -> [Menu; 1] {
+    [Menu::new(APP_NAME).items([
+        MenuItem::action(t("アップデートを確認"), CheckForUpdates),
+        MenuItem::separator(),
+        MenuItem::action(t("終了"), QuitApp),
+    ])]
+}
 
 pub struct AppView {
     tool_bootstrap: Entity<ToolBootstrap>,
@@ -532,8 +541,7 @@ impl AppView {
         });
         self.quick_download
             .update(cx, |view, cx| view.relabel_language(window, cx));
-        // 設定ページを再生成し、選択肢のラベルも新しい言語で作り直す。
-        self.settings_page = None;
+        cx.set_menus(app_menus());
         cx.refresh_windows();
         cx.notify();
     }
@@ -1644,7 +1652,7 @@ impl AppView {
                                     UpdateState::Installing(phase) => Some(
                                         Alert::info(
                                             "about-app-update-alert",
-                                            tf!("アプリをインストール中: {}", t(phase.label().as_str())),
+                                            tf!("アプリをインストール中: {}", phase.label()),
                                         )
                                         .w_full(),
                                     ),
