@@ -1,5 +1,7 @@
 //! ダウンロードスケジューラーと GPUI のイベントアダプター。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -206,7 +208,7 @@ impl DownloadManager {
             queue
                 .item(id)
                 .map(|item| item.status())
-                .ok_or_else(|| "キャンセル対象の項目が見つかりません。".to_string())?
+                .ok_or_else(|| t("キャンセル対象の項目が見つかりません。").to_string())?
         };
         match status {
             ItemStatus::Downloading => {
@@ -230,7 +232,7 @@ impl DownloadManager {
                 }
                 Ok(())
             }
-            _ => Err("実行中または一時停止中の項目だけをキャンセルできます。".into()),
+            _ => Err(t("実行中または一時停止中の項目だけをキャンセルできます。").into()),
         }
     }
 
@@ -289,7 +291,7 @@ impl DownloadManager {
                 cx.emit(QueueEvent::Changed);
                 cx.notify();
             });
-            eprintln!("ダウンロードを開始できませんでした: {error}");
+            eprintln!("{}", tf!("ダウンロードを開始できませんでした: {}", error));
             return false;
         }
         cx.notify();
@@ -460,7 +462,7 @@ impl DownloadManager {
                     }
                     last_terminal = Some(TerminalKind::Cancelled);
                 } else {
-                    let error = "ダウンロード処理が途中で終了しました。".to_string();
+                    let error = t("ダウンロード処理が途中で終了しました。").to_string();
                     queue.update(cx, |model, cx| {
                         model.fail_item(task_id, error.clone());
                         cx.emit(QueueEvent::Changed);
@@ -514,7 +516,7 @@ fn spawn_thumbnail_load(
             Err(error) => {
                 thumbnail_queue.update(cx, |model, cx| {
                     if model.thumbnail_matches_generation(id, &url, generation) {
-                        model.info_item(id, format!("サムネイルを表示できません: {error}"));
+                        model.info_item(id, tf!("サムネイルを表示できません: {}", error));
                         cx.emit(QueueEvent::Changed);
                         cx.notify();
                     }

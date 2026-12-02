@@ -3,6 +3,8 @@
 //! 通信とファイル操作は Application の port が担い、ここでは
 //! 2種類の更新を独立した状態として保持し、更新通知・About・確認ダイアログへ反映する。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui_kit::assets::IconName;
@@ -34,24 +36,24 @@ impl InstallPhase {
     pub fn label(&self) -> String {
         match self {
             Self::Downloading { received, total } => match total.filter(|total| *total > 0) {
-                Some(total) => format!(
+                Some(total) => tf!(
                     "ダウンロード {}%",
                     ((*received as f32 / total as f32) * 100.0).clamp(0.0, 100.0) as u32
                 ),
-                None => "ダウンロード中".to_string(),
+                None => t("ダウンロード中").to_string(),
             },
-            Self::Verifying => "ダウンロードを検証中".to_string(),
-            Self::Extracting => "展開中".to_string(),
-            Self::Placing => "アプリを配置中".to_string(),
+            Self::Verifying => t("ダウンロードを検証中").to_string(),
+            Self::Extracting => t("展開中").to_string(),
+            Self::Placing => t("アプリを配置中").to_string(),
         }
     }
 
     pub fn status_label(&self) -> &'static str {
         match self {
-            Self::Downloading { .. } => "ダウンロード中",
-            Self::Verifying => "ダウンロードを検証中",
-            Self::Extracting => "展開中",
-            Self::Placing => "アプリを配置中",
+            Self::Downloading { .. } => t("ダウンロード中"),
+            Self::Verifying => t("ダウンロードを検証中"),
+            Self::Extracting => t("展開中"),
+            Self::Placing => t("アプリを配置中"),
         }
     }
 
@@ -118,14 +120,17 @@ impl LibraryInstallPhase {
                 step,
                 steps,
             } => match total.filter(|total| *total > 0) {
-                Some(total) => format!(
-                    "{tool} をダウンロード {}% ({step}/{steps})",
-                    ((*received as f32 / total as f32) * 100.0).clamp(0.0, 100.0) as u32
+                Some(total) => tf!(
+                    "{} をダウンロード {}% ({}/{})",
+                    tool,
+                    ((*received as f32 / total as f32) * 100.0).clamp(0.0, 100.0) as u32,
+                    step,
+                    steps
                 ),
-                None => format!("{tool} をダウンロード中 ({step}/{steps})"),
+                None => tf!("{} をダウンロード中 ({}/{})", tool, step, steps),
             },
             Self::Installing { tool, step, steps } => {
-                format!("{tool} を配置中 ({step}/{steps})")
+                tf!("{} を配置中 ({}/{})", tool, step, steps)
             }
         }
     }
@@ -134,9 +139,9 @@ impl LibraryInstallPhase {
         match self {
             Self::Downloading {
                 tool, step, steps, ..
-            } => format!("{tool} をダウンロード中 ({step}/{steps})"),
+            } => tf!("{} をダウンロード中 ({}/{})", tool, step, steps),
             Self::Installing { tool, step, steps } => {
-                format!("{tool} を配置中 ({step}/{steps})")
+                tf!("{} を配置中 ({}/{})", tool, step, steps)
             }
         }
     }
@@ -301,9 +306,9 @@ impl UpdateController {
 
     fn label_for(app: bool, library: bool) -> Option<&'static str> {
         match (app, library) {
-            (true, true) => Some("アプリとライブラリの更新が有ります"),
-            (true, false) => Some("アプリの更新が有ります"),
-            (false, true) => Some("ライブラリの更新が有ります"),
+            (true, true) => Some(t("アプリとライブラリの更新が有ります")),
+            (true, false) => Some(t("アプリの更新が有ります")),
+            (false, true) => Some(t("ライブラリの更新が有ります")),
             (false, false) => None,
         }
     }
@@ -358,7 +363,7 @@ impl UpdateController {
         self.library_check_completed = true;
         self.library_check_unavailable = true;
         self.library_state = LibraryUpdateState::CheckFailed(
-            "ツール準備が完了していないため確認できません。".to_string(),
+            t("ツール準備が完了していないため確認できません。").to_string(),
         );
         cx.notify();
     }
@@ -370,7 +375,7 @@ impl UpdateController {
         }
         if matches!(self.state, UpdateState::Installed { .. }) {
             window.push_notification(
-                Notification::info("アプリの更新が完了しています。再起動してください。"),
+                Notification::info(t("アプリの更新が完了しています。再起動してください。")),
                 cx,
             );
             return;
@@ -403,10 +408,11 @@ impl UpdateController {
             let app_result = app_receiver
                 .recv()
                 .await
-                .unwrap_or_else(|error| Err(format!("アプリの更新確認を中断しました: {error}")));
-            let library_result = library_receiver.recv().await.unwrap_or_else(|error| {
-                Err(format!("ライブラリの更新確認を中断しました: {error}"))
-            });
+                .unwrap_or_else(|error| Err(tf!("アプリの更新確認を中断しました: {}", error)));
+            let library_result = library_receiver
+                .recv()
+                .await
+                .unwrap_or_else(|error| Err(tf!("ライブラリの更新確認を中断しました: {}", error)));
             this.update_in(cx, |this, window, cx| {
                 this.finish_manual_check(app_result, library_result, previous, window, cx);
             })
@@ -430,7 +436,7 @@ impl UpdateController {
             let result = receiver
                 .recv()
                 .await
-                .unwrap_or_else(|error| Err(format!("更新確認を中断しました: {error}")));
+                .unwrap_or_else(|error| Err(tf!("更新確認を中断しました: {}", error)));
             this.update_in(cx, |this, _, cx| {
                 this.finish_app_background_check(result, cx);
             })
@@ -470,9 +476,10 @@ impl UpdateController {
         });
 
         cx.spawn(async move |this, cx| {
-            let result = receiver.recv().await.unwrap_or_else(|error| {
-                Err(format!("ライブラリの更新確認を中断しました: {error}"))
-            });
+            let result = receiver
+                .recv()
+                .await
+                .unwrap_or_else(|error| Err(tf!("ライブラリの更新確認を中断しました: {}", error)));
             this.update(cx, |this, cx| {
                 this.finish_library_background_check(result, cx);
             })
@@ -523,7 +530,7 @@ impl UpdateController {
             }
             Err(message) => {
                 self.state = previous.app.clone();
-                errors.push(format!("アプリ: {message}"));
+                errors.push(tf!("アプリ: {}", message));
             }
         }
 
@@ -538,7 +545,7 @@ impl UpdateController {
             }
             Err(message) => {
                 self.library_state = previous.library.clone();
-                errors.push(format!("ライブラリ: {message}"));
+                errors.push(tf!("ライブラリ: {}", message));
             }
         }
 
@@ -551,7 +558,7 @@ impl UpdateController {
         } else {
             self.hide_notifications_after_failed_check();
             self.open_error_dialog(
-                "アップデートを確認できませんでした",
+                t("アップデートを確認できませんでした"),
                 &errors.join("\n"),
                 window,
                 cx,
@@ -610,7 +617,7 @@ impl UpdateController {
                 details.push(
                     div()
                         .text_sm()
-                        .child(format!(
+                        .child(tf!(
                             "アプリ: v{} → v{}",
                             APP_VERSION,
                             info.version
@@ -624,18 +631,18 @@ impl UpdateController {
                     .map(|entry| format!("{} {}", entry.name, entry.version))
                     .collect::<Vec<_>>()
                     .join("、");
-                details.push(div().text_sm().child(format!("ライブラリ: {versions}")).into_any_element());
+                details.push(div().text_sm().child(tf!("ライブラリ: {}", versions)).into_any_element());
             }
             let description = if app_info.is_some() && !library_entries.is_empty() {
-                "ライブラリを更新した後、アプリを置き換えます。完了後は任意のタイミングで再起動できます。作業中のダウンロードは中断されます。"
+                t("ライブラリを更新した後、アプリを置き換えます。完了後は任意のタイミングで再起動できます。作業中のダウンロードは中断されます。")
             } else if app_info.is_some() {
-                "ダウンロード後にアプリを置き換えます。完了後は任意のタイミングで再起動できます。作業中のダウンロードは中断されます。"
+                t("ダウンロード後にアプリを置き換えます。完了後は任意のタイミングで再起動できます。作業中のダウンロードは中断されます。")
             } else {
-                "ライブラリを更新します。アプリの再起動は不要です。"
+                t("ライブラリを更新します。アプリの再起動は不要です。")
             };
 
             dialog
-                .title("アップデートが有ります")
+                .title(t("アップデートが有ります"))
                 .width(px(520.))
                 .centered()
                 .child(
@@ -656,13 +663,13 @@ impl UpdateController {
                         .gap_2()
                         .child(
                             Button::new("later-update")
-                                .label("後で")
+                                .label(t("後で"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("install-available-updates")
                                 .primary()
-                                .label("インストール")
+                                .label(t("インストール"))
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                     window.dispatch_action(
@@ -678,10 +685,10 @@ impl UpdateController {
     fn open_up_to_date_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
-                .title("お使いのアプリとライブラリは最新です")
-                .description(format!("現在のアプリバージョンは v{} です。", APP_VERSION))
+                .title(t("お使いのアプリとライブラリは最新です"))
+                .description(tf!("現在のアプリバージョンは v{} です。", APP_VERSION))
                 .show_cancel(false)
-                .ok_text("閉じる")
+                .ok_text(t("閉じる"))
                 .on_ok(|_, _, _| true)
         });
     }
@@ -704,7 +711,7 @@ impl UpdateController {
                 .title(title)
                 .description(message.clone())
                 .show_cancel(false)
-                .ok_text("閉じる")
+                .ok_text(t("閉じる"))
                 .on_ok(|_, _, _| true)
         });
     }
@@ -784,7 +791,9 @@ impl UpdateController {
             if !terminal_received {
                 this.update_in(cx, |this, window, cx| {
                     this.finish_app_install(
-                        InstallEvent::Failed("アプリの更新処理が途中で終了しました。".to_string()),
+                        InstallEvent::Failed(
+                            t("アプリの更新処理が途中で終了しました。").to_string(),
+                        ),
                         window,
                         cx,
                     );
@@ -833,7 +842,7 @@ impl UpdateController {
                 this.update_in(cx, |this, window, cx| {
                     this.finish_library_install(
                         BootstrapEvent::Failed(
-                            "ライブラリの更新処理が途中で終了しました。".to_string(),
+                            t("ライブラリの更新処理が途中で終了しました。").to_string(),
                         ),
                         window,
                         cx,
@@ -896,13 +905,13 @@ impl UpdateController {
                     self.start_app_install(window, cx);
                     return;
                 }
-                window.push_notification(Notification::info("ライブラリを更新しました。"), cx);
+                window.push_notification(Notification::info(t("ライブラリを更新しました。")), cx);
             }
             BootstrapEvent::Failed(message) => {
                 self.remove_completed_library_updates();
                 self.install_app_after_library = false;
                 self.library_state = LibraryUpdateState::Failed(message.clone());
-                self.open_error_dialog("ライブラリの更新に失敗しました", &message, window, cx);
+                self.open_error_dialog(t("ライブラリの更新に失敗しました"), &message, window, cx);
             }
         }
         cx.notify();
@@ -915,14 +924,18 @@ impl UpdateController {
         };
         if let Err(message) = self.app_updater.launch_app(&app) {
             let message = match self.app_updater.restore(&rollback) {
-                Ok(()) => format!("{message}（旧アプリを復元しました）"),
+                Ok(()) => tf!("{}（旧アプリを復元しました）", message),
                 Err(restore_error) => {
-                    format!("{message}（旧アプリの復元に失敗しました: {restore_error}）")
+                    tf!(
+                        "{}（旧アプリの復元に失敗しました: {}）",
+                        message,
+                        restore_error
+                    )
                 }
             };
             self.state = UpdateState::Failed(message.clone());
             self.app_notification_dismissed = false;
-            self.open_error_dialog("再起動できませんでした", &message, window, cx);
+            self.open_error_dialog(t("再起動できませんでした"), &message, window, cx);
             cx.notify();
         } else {
             cx.quit();
@@ -1055,14 +1068,14 @@ impl UpdateController {
                 cx.reveal_path(&app);
                 window.push_notification(
                     Notification::info(
-                        "開発ビルドのため自動更新できません。Finderで表示したアプリを確認してください。",
+                        t("開発ビルドのため自動更新できません。Finderで表示したアプリを確認してください。"),
                     ),
                     cx,
                 );
             }
             InstallEvent::Failed(message) => {
                 self.state = UpdateState::Failed(message.clone());
-                self.open_error_dialog("インストールに失敗しました", &message, window, cx);
+                self.open_error_dialog(t("インストールに失敗しました"), &message, window, cx);
             }
         }
         cx.notify();

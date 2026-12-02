@@ -1,5 +1,7 @@
 //! 設定ページ。アプリ全体の設定と、キュー全体に共通するダウンロード設定を扱う。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -97,6 +99,15 @@ pub(crate) fn initial_wallpaper_source(
         })
 }
 
+/// 設定ページが親へ通知するイベント。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SettingsPageEvent {
+    /// 表示言語が変更されたため、各画面の表示を更新する。
+    LanguageChanged,
+}
+
+impl gpui_kit::EventEmitter<SettingsPageEvent> for SettingsPage {}
+
 /// 設定ページの状態。
 pub struct SettingsPage {
     queue: Entity<QueueModel>,
@@ -184,9 +195,9 @@ impl SettingsPage {
 
         let language_labels: Vec<SharedString> = Language::ALL
             .iter()
-            .map(|language| SharedString::from(language.label()))
+            .map(|language| SharedString::from(t(language.label())))
             .collect();
-        let mut wallpaper_labels = vec![SharedString::from("背景無し")];
+        let mut wallpaper_labels = vec![SharedString::from(t("背景無し"))];
         wallpaper_labels.extend(
             wallpapers
                 .iter()
@@ -200,11 +211,11 @@ impl SettingsPage {
             .unwrap_or(0);
         let interval_labels: Vec<SharedString> = ShuffleInterval::ALL
             .iter()
-            .map(|interval| SharedString::from(interval.label()))
+            .map(|interval| SharedString::from(t(interval.label())))
             .collect();
         let cookie_labels: Vec<SharedString> = CookieBrowser::ALL
             .iter()
-            .map(|browser| SharedString::from(browser.label()))
+            .map(|browser| SharedString::from(t(browser.label())))
             .collect();
 
         let success_select = cx.new(|cx| {
@@ -356,7 +367,11 @@ impl SettingsPage {
                     return;
                 };
                 this.settings.language = Language::from_index(index.row);
+                crate::application::i18n::set_language(this.settings.language);
+                this.relabel_language(window, cx);
                 this.save(window, cx);
+                cx.emit(SettingsPageEvent::LanguageChanged);
+                cx.refresh_windows();
                 cx.notify();
             },
         );
@@ -544,6 +559,59 @@ impl SettingsPage {
                 destination_subscription,
             ],
         }
+    }
+
+    /// 表示言語の変更を、プルダウンの選択肢へ反映する。
+    pub fn relabel_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Self::replace_select_items(
+            &self.language_select,
+            Language::ALL
+                .iter()
+                .map(|language| SharedString::from(t(language.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        let mut wallpaper_labels = vec![SharedString::from(t("背景無し"))];
+        wallpaper_labels.extend(
+            self.wallpapers
+                .iter()
+                .map(|wallpaper| SharedString::from(wallpaper.label.clone())),
+        );
+        Self::replace_select_items(&self.wallpaper_select, wallpaper_labels, window, cx);
+        Self::replace_select_items(
+            &self.interval_select,
+            ShuffleInterval::ALL
+                .iter()
+                .map(|interval| SharedString::from(t(interval.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        Self::replace_select_items(
+            &self.cookie_select,
+            CookieBrowser::ALL
+                .iter()
+                .map(|browser| SharedString::from(t(browser.label())))
+                .collect(),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// 選択中インデックスを保ったまま、プルダウンの選択肢を差し替える。
+    fn replace_select_items(
+        select: &Entity<SelectState<Vec<SharedString>>>,
+        labels: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = select.read(cx).selected_index(cx);
+        select.update(cx, |state, cx| {
+            state.set_items(labels, window, cx);
+            state.set_selected_index(selected, window, cx);
+        });
     }
 
     /// システムの外観が変わったとき、自動モードならテーマを追従させる。
@@ -746,13 +814,16 @@ impl SettingsPage {
             .and_then(|id| options.iter().find(|option| option.id == id))
             .or_else(|| options.first())
         else {
-            window.push_notification(Notification::warning("再生できるサウンドがありません"), cx);
+            window.push_notification(
+                Notification::warning(t("再生できるサウンドがありません")),
+                cx,
+            );
             return;
         };
 
         if let Err(error) = self.resources.play_sound(&option.path) {
             window.push_notification(
-                Notification::error(format!("サウンドを再生できませんでした: {error}")),
+                Notification::error(tf!("サウンドを再生できませんでした: {}", error)),
                 cx,
             );
         }
@@ -776,7 +847,7 @@ impl SettingsPage {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("背景無し"),
+                        .child(t("背景無し")),
                 )
                 .into_any_element();
         };
@@ -799,7 +870,7 @@ impl SettingsPage {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("画像を読み込めませんでした"),
+                        .child(t("画像を読み込めませんでした")),
                 )
                 .into_any_element()
         }
@@ -991,20 +1062,20 @@ impl Render for SettingsPage {
                                                 div()
                                                     .text_lg()
                                                     .font_semibold()
-                                                    .child("設定"),
+                                                    .child(t("設定")),
                                             ),
                                     )
                                     .child(
                                         div()
                                             .text_sm()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("アプリ全体とダウンロードの共通設定です。"),
+                                            .child(t("アプリ全体とダウンロードの共通設定です。")),
                                     ),
                             )
                             .child(
                                 v_flex()
                                     .gap_2()
-                                    .child(section_title("変換終了時のアクション"))
+                                    .child(section_title(t("変換終了時のアクション")))
                                     .child(
                                         settings_group(cx)
                                             .child(
@@ -1016,7 +1087,7 @@ impl Render for SettingsPage {
                                                             .checked(
                                                                 self.settings.notify_on_complete,
                                                             )
-                                                            .label("OSの通知を表示する")
+                                                            .label(t("OSの通知を表示する"))
                                                             .on_change(cx.listener(
                                                                 |this, checked, window, cx| {
                                                                     this.settings
@@ -1029,13 +1100,13 @@ impl Render for SettingsPage {
                                                     )
                                                     .child(info_popover(
                                                         "notify-info",
-                                                        "OS内蔵の通知を表示します。通知の表示はOS側の権限設定が別途必要になります。",
+                                                        t("OS内蔵の通知を表示します。通知の表示はOS側の権限設定が別途必要になります。"),
                                                     )),
                                             )
                                             .child(
                                                 Checkbox::new("play-sound")
                                                     .checked(self.settings.play_sound)
-                                                    .label("サウンドを再生する")
+                                                    .label(t("サウンドを再生する"))
                                                     .on_change(cx.listener(
                                                         |this, checked, window, cx| {
                                                             this.settings.play_sound = *checked;
@@ -1045,7 +1116,7 @@ impl Render for SettingsPage {
                                                     )),
                                             )
                                             .child(setting_row(
-                                                "成功時のサウンド",
+                                                t("成功時のサウンド"),
                                                 h_flex()
                                                     .w_full()
                                                     .gap_2()
@@ -1062,7 +1133,7 @@ impl Render for SettingsPage {
                                                     )
                                                     .child(
                                                         Checkbox::new("success-random")
-                                                            .label("ランダム")
+                                                            .label(t("ランダム"))
                                                             .checked(self.settings.success_random)
                                                             .disabled(!sound_enabled)
                                                             .on_change(cx.listener(
@@ -1078,9 +1149,9 @@ impl Render for SettingsPage {
                                                         Button::new("play-success")
                                                             .ghost()
                                                             .icon(IconName::Play)
-                                                            .tooltip("成功時のサウンドを再生")
+                                                            .tooltip(t("成功時のサウンドを再生"))
                                                             .accessibility_label(
-                                                                "成功時のサウンドを再生",
+                                                                t("成功時のサウンドを再生"),
                                                             )
                                                             .disabled(
                                                                 !sound_enabled
@@ -1099,11 +1170,11 @@ impl Render for SettingsPage {
                                                     ),
                                                 Some(info_popover(
                                                     "success-sound-info",
-                                                    ".config/tree-movie-downloader/sounds/success 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。",
+                                                    t(".config/tree-movie-downloader/sounds/success 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。"),
                                                 )),
                                             ))
                                             .child(setting_row(
-                                                "失敗時のサウンド",
+                                                t("失敗時のサウンド"),
                                                 h_flex()
                                                     .w_full()
                                                     .gap_2()
@@ -1120,7 +1191,7 @@ impl Render for SettingsPage {
                                                     )
                                                     .child(
                                                         Checkbox::new("error-random")
-                                                            .label("ランダム")
+                                                            .label(t("ランダム"))
                                                             .checked(self.settings.error_random)
                                                             .disabled(!sound_enabled)
                                                             .on_change(cx.listener(
@@ -1136,9 +1207,9 @@ impl Render for SettingsPage {
                                                         Button::new("play-error")
                                                             .ghost()
                                                             .icon(IconName::Play)
-                                                            .tooltip("失敗時のサウンドを再生")
+                                                            .tooltip(t("失敗時のサウンドを再生"))
                                                             .accessibility_label(
-                                                                "失敗時のサウンドを再生",
+                                                                t("失敗時のサウンドを再生"),
                                                             )
                                                             .disabled(
                                                                 !sound_enabled
@@ -1157,7 +1228,7 @@ impl Render for SettingsPage {
                                                     ),
                                                 Some(info_popover(
                                                     "error-sound-info",
-                                                    ".config/tree-movie-downloader/sounds/error 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。",
+                                                    t(".config/tree-movie-downloader/sounds/error 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。"),
                                                 )),
                                             )),
                                     ),
@@ -1165,15 +1236,15 @@ impl Render for SettingsPage {
                             .child(
                                 v_flex()
                                     .gap_2()
-                                    .child(section_title("基本設定"))
+                                    .child(section_title(t("基本設定")))
                                     .child(
                                         settings_group(cx)
                                             .child(setting_row(
-                                                "外観モード",
+                                                t("外観モード"),
                                                 RadioGroup::horizontal("appearance")
                                                     .children(
                                                         AppearanceMode::ALL
-                                                            .map(AppearanceMode::label),
+                                                            .map(|item| t(item.label())),
                                                     )
                                                     .selected_index(Some(
                                                         self.settings.appearance.index(),
@@ -1190,7 +1261,7 @@ impl Render for SettingsPage {
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "言語",
+                                                t("言語"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_1()
@@ -1205,18 +1276,18 @@ impl Render for SettingsPage {
                                                                 cx.theme().muted_foreground,
                                                             )
                                                             .child(
-                                                                "表示言語の切り替えは今後対応します。",
+                                                                t("表示言語は即時に反映されます。"),
                                                             ),
                                                     ),
                                                 Some(info_popover(
                                                     "language-info",
-                                                    "表示言語を切り替えます。画面の翻訳は今後追加します。",
+                                                    t("表示言語を切り替えます。画面の表示は直ちに切り替わります。"),
                                                 )),
                                             ))
                                             .child(setting_row(
-                                                "文字の大きさ",
+                                                t("文字の大きさ"),
                                                 RadioGroup::horizontal("font-scale")
-                                                    .children(FontScale::ALL.map(FontScale::label))
+                                                    .children(FontScale::ALL.map(|item| t(item.label())))
                                                     .selected_index(Some(
                                                         self.settings.font_scale.index(),
                                                     ))
@@ -1232,17 +1303,17 @@ impl Render for SettingsPage {
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "背景画像",
+                                                t("背景画像"),
                                                 Select::new(&self.wallpaper_select)
                                                     .w_full()
                                                     .disabled(self.settings.wallpaper_random),
                                                 Some(info_popover(
                                                     "wallpaper-info",
-                                                    ".config/tree-movie-downloader/wallpaper 配下に背景画像ファイルを配置すると、自分が用意したファイルを選択することができます。JPG・JPEG・PNG・WebP・JXLに対応しています。",
+                                                    t(".config/tree-movie-downloader/wallpaper 配下に背景画像ファイルを配置すると、自分が用意したファイルを選択することができます。JPG・JPEG・PNG・WebP・JXLに対応しています。"),
                                                 )),
                                             ))
                                             .child(setting_row(
-                                                "背景画像のシャッフル",
+                                                t("背景画像のシャッフル"),
                                                 h_flex()
                                                     .w_full()
                                                     .gap_2()
@@ -1260,7 +1331,7 @@ impl Render for SettingsPage {
                                                     )
                                                     .child(
                                                         Checkbox::new("wallpaper-random")
-                                                            .label("ランダム")
+                                                            .label(t("ランダム"))
                                                             .checked(
                                                                 self.settings.wallpaper_random,
                                                             )
@@ -1279,7 +1350,7 @@ impl Render for SettingsPage {
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "背景画像の不透明度",
+                                                t("背景画像の不透明度"),
                                                 h_flex()
                                                     .w_full()
                                                     .gap_3()
@@ -1306,11 +1377,11 @@ impl Render for SettingsPage {
                                                     ),
                                                 Some(info_popover(
                                                     "opacity-info",
-                                                    "背景画像の不透明度を調節できます。100%で背景画像がそのまま表示されます。",
+                                                    t("背景画像の不透明度を調節できます。100%で背景画像がそのまま表示されます。"),
                                                 )),
                                             ))
                                             .child(setting_row_top(
-                                                "プレビュー",
+                                                t("プレビュー"),
                                                 div()
                                                     .relative()
                                                     .w_full()
@@ -1324,7 +1395,7 @@ impl Render for SettingsPage {
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "背景色",
+                                                t("背景色"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_1()
@@ -1335,12 +1406,12 @@ impl Render for SettingsPage {
                                                             .items_center()
                                                             .child(
                                                                 ColorPicker::new(&self.color_picker)
-                                                                    .accessibility_label("背景色"),
+                                                                    .accessibility_label(t("背景色")),
                                                             )
                                                             .child(
                                                                 div().w(px(120.)).child(
                                                                     Input::new(&self.hex_input)
-                                                                        .aria_label("背景色の16進数")
+                                                                        .aria_label(t("背景色の16進数"))
                                                                         .border_color(
                                                                             if self.hex_invalid {
                                                                                 cx.theme().danger
@@ -1355,9 +1426,9 @@ impl Render for SettingsPage {
                                                                 Button::new("reset-background")
                                                                     .ghost()
                                                                     .icon(IconName::RotateCcw)
-                                                                    .tooltip("背景色を初期値に戻す")
+                                                                    .tooltip(t("背景色を初期値に戻す"))
                                                                     .accessibility_label(
-                                                                        "背景色を初期値に戻す",
+                                                                        t("背景色を初期値に戻す"),
                                                                     )
                                                                     .on_click(cx.listener(
                                                                         |this, _, window, cx| {
@@ -1374,13 +1445,13 @@ impl Render for SettingsPage {
                                                                 .text_xs()
                                                                 .text_color(cx.theme().danger)
                                                                 .child(
-                                                                    "色の形式が正しくありません（例: #FFFFFF）",
+                                                                    t("色の形式が正しくありません（例: #FFFFFF）"),
                                                                 ),
                                                         )
                                                     }),
                                                 Some(info_popover(
                                                     "background-color-info",
-                                                    "背景画像は縦横比を維持するため、余白ができることがあります。その余白部分の色が背景色になります。",
+                                                    t("背景画像は縦横比を維持するため、余白ができることがあります。その余白部分の色が背景色になります。"),
                                                 )),
                                             ))
                                     ),
@@ -1388,7 +1459,7 @@ impl Render for SettingsPage {
                             .child(
                                 v_flex()
                                     .gap_2()
-                                    .child(section_title("ダウンロード"))
+                                    .child(section_title(t("ダウンロード")))
                                     .child(
                                         settings_group(cx)
                                             .child(
@@ -1396,11 +1467,11 @@ impl Render for SettingsPage {
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
                                                     .child(
-                                                        "画質と音質は、一括ダウンロード画面の各行のメニュー、URL追加ダイアログ、かんたんダウンロードの詳細設定で変更できます。",
+                                                        t("画質と音質は、一括ダウンロード画面の各行のメニュー、URL追加ダイアログ、かんたんダウンロードの詳細設定で変更できます。"),
                                                     ),
                                             )
                                             .child(setting_row(
-                                                "ファイル名ルール",
+                                                t("ファイル名ルール"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_1()
@@ -1412,7 +1483,7 @@ impl Render for SettingsPage {
                                                             .child(
                                                                 div().flex_1().min_w_0().child(
                                                                     Input::new(&self.filename_input)
-                                                                        .aria_label("ファイル名ルール")
+                                                                        .aria_label(t("ファイル名ルール"))
                                                                         .w_full(),
                                                                 ),
                                                             )
@@ -1421,7 +1492,7 @@ impl Render for SettingsPage {
                                                                     .small()
                                                                     .ghost()
                                                                     .icon(IconName::RotateCcw)
-                                                                    .label("リセット")
+                                                                    .label(t("リセット"))
                                                                     .on_click(cx.listener(
                                                                         |this, _, window, cx| {
                                                                             this.reset_filename(
@@ -1441,7 +1512,7 @@ impl Render for SettingsPage {
                                                                     .text_color(
                                                                         cx.theme().muted_foreground,
                                                                     )
-                                                                    .child("プレビュー"),
+                                                                    .child(t("プレビュー")),
                                                             )
                                                             .child(
                                                                 div()
@@ -1466,28 +1537,28 @@ impl Render for SettingsPage {
                                                                 cx.theme().muted_foreground,
                                                             )
                                                             .child(
-                                                                "プレビューはサンプル値です。実際のダウンロード時にはyt-dlpの出力テンプレートへ変換します。",
+                                                                t("プレビューはサンプル値です。実際のダウンロード時にはyt-dlpの出力テンプレートへ変換します。"),
                                                             ),
                                                     ),
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "変数一覧",
+                                                t("変数一覧"),
                                                 filename_variables_table(cx),
                                                 None,
                                             ))
                                             .child(setting_row_top(
-                                                "ダウンロード初期値",
+                                                t("ダウンロード初期値"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_2()
                                                     .child(download_default_row(
-                                                        "画質",
+                                                        t("画質"),
                                                         RadioGroup::horizontal("quality")
                                                             .children(DOWNLOAD_QUALITY_CHOICES.map(
                                                                 |quality| {
                                                                     download_default_radio(
-                                                                        quality.label(),
+                                                                        t(quality.label()),
                                                                         None,
                                                                     )
                                                                 },
@@ -1518,12 +1589,12 @@ impl Render for SettingsPage {
                                                             )),
                                                     ))
                                                     .child(download_default_row(
-                                                        "映像コンテナ",
+                                                        t("映像コンテナ"),
                                                         RadioGroup::horizontal("video_container")
                                                             .children(Container::VIDEO.map(|container| {
                                                                 download_default_radio(
-                                                                    container.label(),
-                                                                    Some(container.description()),
+                                                                    t(container.label()),
+                                                                    Some(t(container.description())),
                                                                 )
                                                             }))
                                                             .selected_index(Some(
@@ -1552,14 +1623,14 @@ impl Render for SettingsPage {
                                                             )),
                                                     ))
                                                     .child(download_default_row(
-                                                        "映像コーデック",
+                                                        t("映像コーデック"),
                                                         v_flex()
                                                             .w_full()
                                                             .gap_1()
                                                             .child(
                                                                 RadioGroup::horizontal("video_codec_preset")
                                                                     .children(VideoCodecPreset::ALL.map(|preset| {
-                                                                        download_default_radio(preset.label(), None)
+                                                                        download_default_radio(t(preset.label()), None)
                                                                     }))
                                                                     .selected_index(Some(
                                                                         VideoCodecPreset::from_index(self.settings.video_codec_preset_index).index(),
@@ -1622,7 +1693,7 @@ impl Render for SettingsPage {
                                                                                 enabled && index + 1 < VideoCodec::ALL.len(),
                                                                                 Checkbox::new(&*Box::leak(cb_id.into_boxed_str()))
                                                                                     .checked(enabled)
-                                                                                    .label(codec.label())
+                                                                                    .label(t(codec.label()))
                                                                                     .on_change(cx.listener(move |this, checked, window, cx| {
                                                                                         this.toggle_video_codec(*target, *checked, window, cx);
                                                                                     })),
@@ -1641,12 +1712,12 @@ impl Render for SettingsPage {
                                                             ),
                                                     ))
                                                     .child(download_default_row(
-                                                        "音声コンテナ",
+                                                        t("音声コンテナ"),
                                                         RadioGroup::horizontal("audio_container")
                                                             .children(Container::AUDIO.map(|container| {
                                                                 download_default_radio(
-                                                                    container.label(),
-                                                                    Some(container.description()),
+                                                                    t(container.label()),
+                                                                    Some(t(container.description())),
                                                                 )
                                                             }))
                                                             .selected_index(Some(
@@ -1675,14 +1746,14 @@ impl Render for SettingsPage {
                                                             )),
                                                     ))
                                                     .child(download_default_row(
-                                                        "音声コーデック",
+                                                        t("音声コーデック"),
                                                         v_flex()
                                                             .w_full()
                                                             .gap_1()
                                                             .child(
                                                                 RadioGroup::horizontal("audio_codec_preset")
                                                                     .children(AudioCodecPreset::ALL.map(|preset| {
-                                                                        download_default_radio(preset.label(), None)
+                                                                        download_default_radio(t(preset.label()), None)
                                                                     }))
                                                                     .selected_index(Some(
                                                                         AudioCodecPreset::from_index(self.settings.audio_codec_preset_index).index(),
@@ -1745,7 +1816,7 @@ impl Render for SettingsPage {
                                                                                 enabled && index + 1 < AudioCodec::ALL.len(),
                                                                                 Checkbox::new(&*Box::leak(cb_id.into_boxed_str()))
                                                                                     .checked(enabled)
-                                                                                    .label(codec.label())
+                                                                                    .label(t(codec.label()))
                                                                                     .on_change(cx.listener(move |this, checked, window, cx| {
                                                                                         this.toggle_audio_codec(*target, *checked, window, cx);
                                                                                     })),
@@ -1770,19 +1841,19 @@ impl Render for SettingsPage {
                                                                 cx.theme().muted_foreground,
                                                             )
                                                             .child(
-                                                                "URLを追加する際の初期値を上記に設定します。",
+                                                                t("URLを追加する際の初期値を上記に設定します。"),
                                                             ),
                                                     ),
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "保存先",
+                                                t("保存先"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_2()
                                                     .child(
                                                         Textarea::new(&self.destination_input)
-                                                            .aria_label("保存先フォルダ")
+                                                            .aria_label(t("保存先フォルダ"))
                                                             .w_full()
                                                             .h(px(140.)),
                                                     )
@@ -1795,7 +1866,7 @@ impl Render for SettingsPage {
                                                                     .small()
                                                                     .ghost()
                                                                     .icon(IconName::ArrowDownAZ)
-                                                                    .label("パス順に並べ替え")
+                                                                    .label(t("パス順に並べ替え"))
                                                                     .on_click(cx.listener(
                                                                         |this, _, window, cx| {
                                                                             this.sort_destinations(
@@ -1812,19 +1883,19 @@ impl Render for SettingsPage {
                                                                 cx.theme().muted_foreground,
                                                             )
                                                             .child(
-                                                                "1行に1件、保存先フォルダのフルパスを入力してください。OS標準のダウンロードフォルダは常に先頭に表示され、この欄には表示されません。",
+                                                                t("1行に1件、保存先フォルダのフルパスを入力してください。OS標準のダウンロードフォルダは常に先頭に表示され、この欄には表示されません。"),
                                                             ),
                                                     ),
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "自動リトライ",
+                                                t("自動リトライ"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_1()
                                                     .child(
                                                         RadioGroup::horizontal("retries")
-                                                            .children(RETRY_LABELS)
+                                                            .children(RETRY_LABELS.map(t))
                                                             .selected_index(Some(
                                                                 settings.retry_index(),
                                                             ))
@@ -1848,7 +1919,7 @@ impl Render for SettingsPage {
                                                             .text_color(
                                                                 cx.theme().muted_foreground,
                                                             )
-                                                            .child(format!(
+                                                            .child(tf!(
                                                                 "待機時間を空けて、最大{}回まで再試行します。",
                                                                 settings.retries()
                                                             )),
@@ -1856,7 +1927,7 @@ impl Render for SettingsPage {
                                                 None,
                                             ))
                                             .child(setting_row(
-                                                "ブラウザのCookie",
+                                                t("ブラウザのCookie"),
                                                 v_flex()
                                                     .w_full()
                                                     .gap_1()
@@ -1870,12 +1941,12 @@ impl Render for SettingsPage {
                                                                 cx.theme().muted_foreground,
                                                             )
                                                             .child(
-                                                                "YouTubeで「ログインして確認」と表示されたときに使います。ログイン済みのブラウザを選んでください。",
+                                                                t("YouTubeで「ログインして確認」と表示されたときに使います。ログイン済みのブラウザを選んでください。"),
                                                             ),
                                                     ),
                                                 Some(info_popover(
                                                     "cookie-info",
-                                                    "ブラウザに保存されたCookieをyt-dlpへ渡します。macOSの権限により読み取れない場合は、環境変数 YT_DLP_COOKIES_FROM_BROWSER も利用できます。Safariはフルディスクアクセスが必要です。",
+                                                    t("ブラウザに保存されたCookieをyt-dlpへ渡します。macOSの権限により読み取れない場合は、環境変数 YT_DLP_COOKIES_FROM_BROWSER も利用できます。Safariはフルディスクアクセスが必要です。"),
                                                 )),
                                             ))
                                     ),
@@ -2010,8 +2081,8 @@ fn info_popover(id: &'static str, text: &'static str) -> HoverCard {
                 .ghost()
                 .small()
                 .icon(IconName::Info)
-                .tooltip("説明を表示")
-                .accessibility_label("説明を表示"),
+                .tooltip(t("説明を表示"))
+                .accessibility_label(t("説明を表示")),
         )
         .content(move |_, _, cx| {
             div()
@@ -2059,7 +2130,7 @@ fn filename_variables_table(cx: &App) -> AnyElement {
                 .py_1()
                 .text_xs()
                 .font_semibold()
-                .child("変数名"),
+                .child(t("変数名")),
         )
         .child(
             div()
@@ -2068,7 +2139,7 @@ fn filename_variables_table(cx: &App) -> AnyElement {
                 .py_1()
                 .text_xs()
                 .font_semibold()
-                .child("意味"),
+                .child(t("意味")),
         );
 
     v_flex()
@@ -2097,7 +2168,7 @@ fn filename_variables_table(cx: &App) -> AnyElement {
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .child(format!("${{{name}}}")),
                         )
-                        .child(div().flex_1().px_2().py_1().text_xs().child(*meaning))
+                        .child(div().flex_1().px_2().py_1().text_xs().child(t(meaning)))
                         .into_any_element()
                 }),
         )
@@ -2123,7 +2194,7 @@ fn preview_filename(template: &str) -> String {
         filename = filename.replace(&format!("${{{name}}}"), value);
     }
     if filename.trim().is_empty() {
-        "（ファイル名が空です）".to_string()
+        t("（ファイル名が空です）").to_string()
     } else {
         filename
     }

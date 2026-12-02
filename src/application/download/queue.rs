@@ -1,5 +1,6 @@
 //! ダウンロードキューの状態と状態遷移。
 
+use crate::tf;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -955,7 +956,11 @@ impl Queue {
                     let url = compact_url(&self.items[index].url);
                     self.push_log(
                         LogLevel::Info,
-                        format!("[{label}] {url} の取得を開始しました（画面確認用の状態）"),
+                        tf!(
+                            "[{}] {} の取得を開始しました（画面確認用の状態）",
+                            label,
+                            url
+                        ),
                     );
                     started = true;
                 }
@@ -1244,7 +1249,7 @@ impl Queue {
         self.push_log_for_site(
             item.site,
             LogLevel::Info,
-            format!("{url} の取得を開始しました"),
+            tf!("{} の取得を開始しました", url),
         );
         item
     }
@@ -1323,7 +1328,7 @@ impl Queue {
             self.push_log_for_site(
                 site,
                 LogLevel::Info,
-                format!("[{url}] ダウンロード完了: {path}"),
+                tf!("[{}] ダウンロード完了: {}", url, path),
             );
         }
     }
@@ -1384,7 +1389,7 @@ impl Queue {
             self.push_log_for_site(
                 site,
                 LogLevel::Info,
-                format!("[{url}] を再試行キューに戻しました"),
+                tf!("[{}] を再試行キューに戻しました", url),
             );
         }
     }
@@ -1400,7 +1405,7 @@ impl Queue {
         if retried > 0 {
             self.push_log(
                 LogLevel::Info,
-                format!("失敗した{retried}件を再試行キューに戻しました"),
+                tf!("失敗した{}件を再試行キューに戻しました", retried),
             );
         }
         retried
@@ -1418,7 +1423,7 @@ impl Queue {
             self.push_log_for_site(
                 site,
                 LogLevel::Info,
-                format!("失敗した{retried}件を再試行キューに戻しました"),
+                tf!("失敗した{}件を再試行キューに戻しました", retried),
             );
         }
         retried
@@ -1456,7 +1461,7 @@ impl Queue {
                 self.push_log_for_site(
                     site,
                     LogLevel::Info,
-                    format!("{url} の取得を開始しました（画面確認用の状態）"),
+                    tf!("{} の取得を開始しました（画面確認用の状態）", url),
                 );
                 true
             } else {
@@ -1494,7 +1499,11 @@ impl Queue {
         self.push_log_for_site(
             site,
             LogLevel::Info,
-            format!("[{url}] ダウンロード済みのファイルがあるためスキップしました: {path}"),
+            tf!(
+                "[{}] ダウンロード済みのファイルがあるためスキップしました: {}",
+                url,
+                path
+            ),
         );
     }
 
@@ -1504,7 +1513,7 @@ impl Queue {
             self.push_log_for_site(
                 item.site,
                 LogLevel::Info,
-                format!("[{}] をキューから削除しました", compact_url(&item.url)),
+                tf!("[{}] をキューから削除しました", compact_url(&item.url)),
             );
         }
     }
@@ -1517,7 +1526,7 @@ impl Queue {
         self.push_log_for_site(
             item.site,
             LogLevel::Info,
-            format!("[{}] をキャンセルしました", compact_url(&item.url)),
+            tf!("[{}] をキャンセルしました", compact_url(&item.url)),
         );
         partial_path
     }
@@ -1526,7 +1535,7 @@ impl Queue {
         let count = self.items.len();
         self.items.clear();
         if count > 0 {
-            self.push_log(LogLevel::Info, format!("キューを空にしました（{count}件）"));
+            self.push_log(LogLevel::Info, tf!("キューを空にしました（{}件）", count));
         }
     }
 }

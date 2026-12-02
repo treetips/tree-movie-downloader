@@ -3,6 +3,7 @@
 //! 外部ツールの準備は Application の port が担い、ここでは進捗を GPUI の
 //! 状態へ変換して画面へ通知する。準備が終わるまでメイン画面は表示しない。
 
+use crate::application::i18n::t;
 use std::sync::Arc;
 
 use gpui_kit::Context;
@@ -112,7 +113,7 @@ impl ToolBootstrap {
             if !terminal_received {
                 let _ = this.update(cx, |state, cx| {
                     state.phase =
-                        BootstrapPhase::Failed("ツール準備処理が途中で終了しました。".into());
+                        BootstrapPhase::Failed(t("ツール準備処理が途中で終了しました。").into());
                     cx.notify();
                 });
             }

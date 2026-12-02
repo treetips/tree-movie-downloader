@@ -1,5 +1,7 @@
 //! サイトごとに分かれたダウンロードキュー。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -162,13 +164,13 @@ fn site_section(
                 .text_sm()
                 .font_semibold()
                 .text_color(cx.theme().foreground)
-                .child(site.label()),
+                .child(t(site.label())),
         )
         .child(
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("{}件", items.len())),
+                .child(tf!("{}件", items.len())),
         )
         .when(active > 0, |this| {
             this.child(
@@ -176,7 +178,7 @@ fn site_section(
                     .text_xs()
                     .font_medium()
                     .text_color(cx.theme().success)
-                    .child(format!("{active}件 取得中")),
+                    .child(tf!("{}件 取得中", active)),
             )
         })
         .child(div().flex_1())
@@ -194,16 +196,16 @@ fn site_section(
                     })
                 })
                 .label(if site_running {
-                    "一時停止"
+                    t("一時停止")
                 } else {
-                    "開始"
+                    t("開始")
                 })
                 .tooltip(if updating {
-                    "更新中は開始・一時停止できません"
+                    t("更新中は開始・一時停止できません")
                 } else if site_running {
-                    "このサイトのダウンロードを一時停止"
+                    t("このサイトのダウンロードを一時停止")
                 } else {
-                    "このサイトのダウンロードを開始"
+                    t("このサイトのダウンロードを開始")
                 })
                 .disabled(!can_start)
                 .on_click(move |_, _, cx| {
@@ -217,11 +219,11 @@ fn site_section(
                 .ghost()
                 .xsmall()
                 .icon(IconName::RotateCcw)
-                .label("再試行")
+                .label(t("再試行"))
                 .tooltip(if running {
-                    "実行中は再試行できません"
+                    t("実行中は再試行できません")
                 } else {
-                    "このサイトの失敗した項目を再試行"
+                    t("このサイトの失敗した項目を再試行")
                 })
                 .disabled(!has_failed || running)
                 .on_click(move |_, _, cx| {
@@ -237,8 +239,8 @@ fn site_section(
                 .ghost()
                 .xsmall()
                 .icon(IconName::ListX)
-                .label("空にする")
-                .tooltip("このサイトのキューを空にする")
+                .label(t("空にする"))
+                .tooltip(t("このサイトのキューを空にする"))
                 .on_click(move |_, window, cx| {
                     open_clear_site_dialog(
                         clear_model.clone(),
@@ -258,7 +260,7 @@ fn site_section(
         .border_b_1()
         .border_color(cx.theme().border)
         .children([
-            header_cell("状態", W_STATUS, cx),
+            header_cell(t("状態"), W_STATUS, cx),
             flexible_header("URL", W_URL, cx),
             quality_header(model.clone(), site, cx),
             container_header(model.clone(), site, cx),
@@ -266,9 +268,9 @@ fn site_section(
             audio_container_header(model.clone(), site, cx),
             audio_codec_header(model.clone(), site, cx),
             destination_header(model.clone(), site, destinations, cx),
-            header_cell("進捗", W_PROGRESS, cx),
-            header_cell("サイズ", W_SIZE, cx),
-            header_cell("操作", W_ACTIONS, cx),
+            header_cell(t("進捗"), W_PROGRESS, cx),
+            header_cell(t("サイズ"), W_SIZE, cx),
+            header_cell(t("操作"), W_ACTIONS, cx),
         ]);
 
     let rows: Vec<AnyElement> = items
@@ -338,12 +340,12 @@ fn site_section(
                         .xsmall()
                         .text_color(cx.theme().muted_foreground),
                 )
-                .child(div().text_xs().font_medium().child("ログ"))
+                .child(div().text_xs().font_medium().child(t("ログ")))
                 .child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!("{log_count}件")),
+                        .child(tf!("{}件", log_count)),
                 )
                 .child(div().flex_1())
                 .child(
@@ -354,8 +356,8 @@ fn site_section(
                     .ghost()
                     .xsmall()
                     .icon(IconName::Eraser)
-                    .tooltip("このサイトのログをクリア")
-                    .accessibility_label("このサイトのログをクリア")
+                    .tooltip(t("このサイトのログをクリア"))
+                    .accessibility_label(t("このサイトのログをクリア"))
                     .disabled(log_count == 0)
                     .on_click(move |_, _, cx| {
                         log_clear_model.update(cx, |model, cx| {
@@ -393,7 +395,7 @@ fn site_section(
             let copy_model = log_menu_model.clone();
             let clear_model = log_menu_model.clone();
             menu = menu.item(
-                PopupMenuItem::new("ログをコピー")
+                PopupMenuItem::new(t("ログをコピー"))
                     .icon(IconName::Copy)
                     .disabled(log_count == 0)
                     .on_click(move |_, window, cx| {
@@ -404,13 +406,13 @@ fn site_section(
                         }
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                         window.push_notification(
-                            Notification::success("ログをクリップボードにコピーしました"),
+                            Notification::success(t("ログをクリップボードにコピーしました")),
                             cx,
                         );
                     }),
             );
             menu.item(
-                PopupMenuItem::new("ログをクリア")
+                PopupMenuItem::new(t("ログをクリア"))
                     .icon(IconName::Eraser)
                     .disabled(log_count == 0)
                     .on_click(move |_, _, cx| {
@@ -443,7 +445,7 @@ fn open_clear_site_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let label = site.label();
+    let label = t(site.label());
     window.open_alert_dialog(cx, move |alert, _, dialog_cx| {
         let clear_model = model.clone();
         let clear_downloads = downloads.clone();
@@ -453,14 +455,12 @@ fn open_clear_site_dialog(
                     .small()
                     .text_color(dialog_cx.theme().danger),
             )
-            .title(format!("{label}のキューを空にしますか？"))
-            .description(format!(
-                "{label}の待機中・失敗・完了を含むすべての項目がキューから削除されます。ダウンロード済みのファイルは削除されません。"
-            ))
+            .title(tf!("{}のキューを空にしますか？", label))
+            .description(tf!("{}の待機中・失敗・完了を含むすべての項目がキューから削除されます。ダウンロード済みのファイルは削除されません。", label))
             .show_cancel(true)
             .centered()
-            .ok_text("空にする")
-            .cancel_text("キャンセル")
+            .ok_text(t("空にする"))
+            .cancel_text(t("キャンセル"))
             .ok_variant(ButtonVariant::Danger)
             .on_ok(move |_, _, cx| {
                 clear_downloads.update(cx, |manager, _| manager.stop_site(site));
@@ -614,10 +614,10 @@ fn bulk_header(
             Button::new(id)
                 .ghost()
                 .xsmall()
-                .label("一括")
+                .label(t("一括"))
                 .icon(IconName::ChevronDown)
-                .tooltip("このサイトの待機中の行を一括で変更")
-                .accessibility_label("このサイトの待機中の行を一括で変更")
+                .tooltip(t("このサイトの待機中の行を一括で変更"))
+                .accessibility_label(t("このサイトの待機中の行を一括で変更"))
                 .disabled(!enabled)
                 .dropdown_menu(menu),
         )
@@ -634,7 +634,7 @@ fn quality_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement
     let enabled = current.is_some();
     let menu_model = model.clone();
     bulk_header(
-        "画質",
+        t("画質"),
         W_QUALITY,
         "quality-bulk",
         enabled,
@@ -642,7 +642,7 @@ fn quality_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyElement
             for quality in Quality::ALL {
                 let model = menu_model.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(quality.label())
+                    PopupMenuItem::new(t(quality.label()))
                         .checked(current == Some(quality))
                         .on_click(move |_, _, cx| {
                             model.update(cx, |model, cx| {
@@ -670,7 +670,7 @@ fn video_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
     let menu_model = model.clone();
     let settings_model = model.clone();
     bulk_header(
-        "映像コーデック",
+        t("映像コーデック"),
         W_VIDEO_CODEC,
         "video-codec-bulk",
         enabled,
@@ -678,9 +678,9 @@ fn video_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
             for preset in VideoCodecPreset::ALL {
                 let model = menu_model.clone();
                 menu = menu.item(preset_menu_item(
-                    SharedString::from(site.label()),
-                    preset.label(),
-                    preset.description(),
+                    SharedString::from(t(site.label())),
+                    t(preset.label()),
+                    t(preset.description()),
                     video_priority_label(&preset.priority()),
                     current == Some(preset),
                     move |cx| {
@@ -706,7 +706,7 @@ fn video_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
                 .video_codec_custom_priority()
                 .to_vec();
             let apply_model = menu_model.clone();
-            menu = menu.item(PopupMenuItem::new("設定のカスタム値を適用").on_click(
+            menu = menu.item(PopupMenuItem::new(t("設定のカスタム値を適用")).on_click(
                 move |_, _, cx| {
                     let priority =
                         resolve_video_priority(VideoCodecPreset::Custom.index(), &custom);
@@ -738,7 +738,7 @@ fn audio_container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> An
     let enabled = current.is_some();
     let menu_model = model.clone();
     bulk_header(
-        "音声コンテナ",
+        t("音声コンテナ"),
         W_AUDIO_CONTAINER,
         "audio-container-bulk",
         enabled,
@@ -746,9 +746,9 @@ fn audio_container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> An
             for container in Container::AUDIO {
                 let model = menu_model.clone();
                 menu = menu.item(described_menu_item(
-                    SharedString::from(site.label()),
-                    container.label(),
-                    container.description(),
+                    SharedString::from(t(site.label())),
+                    t(container.label()),
+                    t(container.description()),
                     current == Some(container),
                     move |cx| {
                         model.update(cx, |model, cx| {
@@ -776,7 +776,7 @@ fn audio_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
     let menu_model = model.clone();
     let settings_model = model.clone();
     bulk_header(
-        "音声コーデック",
+        t("音声コーデック"),
         W_AUDIO_CODEC,
         "audio-codec-bulk",
         enabled,
@@ -784,9 +784,9 @@ fn audio_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
             for preset in AudioCodecPreset::ALL {
                 let model = menu_model.clone();
                 menu = menu.item(preset_menu_item(
-                    SharedString::from(site.label()),
-                    preset.label(),
-                    preset.description(),
+                    SharedString::from(t(site.label())),
+                    t(preset.label()),
+                    t(preset.description()),
                     audio_priority_label(&preset.priority()),
                     current == Some(preset),
                     move |cx| {
@@ -812,7 +812,7 @@ fn audio_codec_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEle
                 .audio_codec_custom_priority()
                 .to_vec();
             let apply_model = menu_model.clone();
-            menu = menu.item(PopupMenuItem::new("設定のカスタム値を適用").on_click(
+            menu = menu.item(PopupMenuItem::new(t("設定のカスタム値を適用")).on_click(
                 move |_, _, cx| {
                     let priority =
                         resolve_audio_priority(AudioCodecPreset::Custom.index(), &custom);
@@ -844,7 +844,7 @@ fn container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEleme
     let enabled = current.is_some();
     let menu_model = model.clone();
     bulk_header(
-        "映像コンテナ",
+        t("映像コンテナ"),
         W_CONTAINER,
         "container-bulk",
         enabled,
@@ -852,9 +852,9 @@ fn container_header(model: Entity<QueueModel>, site: Site, cx: &App) -> AnyEleme
             for container in Container::VIDEO {
                 let model = menu_model.clone();
                 menu = menu.item(described_menu_item(
-                    SharedString::from(site.label()),
-                    container.label(),
-                    container.description(),
+                    SharedString::from(t(site.label())),
+                    t(container.label()),
+                    t(container.description()),
                     current == Some(container),
                     move |cx| {
                         model.update(cx, |model, cx| {
@@ -887,7 +887,7 @@ fn destination_header(
     let menu_model = model.clone();
     let destinations = destinations.to_vec();
     bulk_header(
-        "DLフォルダ",
+        t("DLフォルダ"),
         W_DESTINATION,
         "destination-bulk",
         enabled,
@@ -971,7 +971,7 @@ fn status_cell(item: &QueueItem, cx: &App) -> AnyElement {
                 .text_xs()
                 .font_medium()
                 .text_color(color)
-                .child(item.status().label()),
+                .child(t(item.status().label())),
         )
         .when(
             item.status() == ItemStatus::Failed && item.attempts() > 0,
@@ -980,7 +980,7 @@ fn status_cell(item: &QueueItem, cx: &App) -> AnyElement {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!("{}回", item.attempts())),
+                        .child(tf!("{}回", item.attempts())),
                 )
             },
         )
@@ -1031,14 +1031,14 @@ fn quality_menu(
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
-        "ダウンロード中は変更できません"
+        t("ダウンロード中は変更できません")
     } else {
-        "画質を変更"
+        t("画質を変更")
     };
     let accessibility = if disabled {
-        format!("画質: {}", current.label())
+        tf!("画質: {}", t(current.label()))
     } else {
-        format!("画質: {}（変更）", current.label())
+        tf!("画質: {}（変更）", t(current.label()))
     };
 
     Button::new(("quality", item_id))
@@ -1054,7 +1054,7 @@ fn quality_menu(
             for quality in Quality::ALL {
                 let menu_model = model.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(quality.label())
+                    PopupMenuItem::new(t(quality.label()))
                         .checked(quality == current)
                         .on_click(move |_, _, cx| {
                             menu_model.update(cx, |model, cx| {
@@ -1151,19 +1151,19 @@ fn video_codec_menu(
     let item_id = item.id();
     let preset = VideoCodecPreset::from_video_priority(item.video_codec_priority());
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(preset.label(), cx);
+        return read_only_value(t(preset.label()), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
-        "ダウンロード中は変更できません"
+        t("ダウンロード中は変更できません")
     } else {
-        "映像コーデックのプリセットを変更"
+        t("映像コーデックのプリセットを変更")
     };
     let accessibility = if disabled {
-        format!("映像コーデック: {}", preset.label())
+        tf!("映像コーデック: {}", t(preset.label()))
     } else {
-        format!("映像コーデック: {}（変更）", preset.label())
+        tf!("映像コーデック: {}（変更）", t(preset.label()))
     };
     let menu_model = model.clone();
     let editor_model = editor.clone();
@@ -1177,7 +1177,7 @@ fn video_codec_menu(
                 .small()
                 .w_full()
                 .icon(IconName::ChevronDown)
-                .label(preset.label())
+                .label(t(preset.label()))
                 .tooltip(tooltip)
                 .accessibility_label(accessibility)
                 .disabled(disabled)
@@ -1187,8 +1187,8 @@ fn video_codec_menu(
                         let editor = editor_model.clone();
                         menu = menu.item(preset_menu_item(
                             SharedString::from(item_id.to_string()),
-                            choice.label(),
-                            choice.description(),
+                            t(choice.label()),
+                            t(choice.description()),
                             video_priority_label(&choice.priority()),
                             choice == preset,
                             move |cx| {
@@ -1248,19 +1248,19 @@ fn audio_container_menu(
     let item_id = item.id();
     let current = item.audio_container();
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(current.label(), cx);
+        return read_only_value(t(current.label()), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
-        "ダウンロード中は変更できません"
+        t("ダウンロード中は変更できません")
     } else {
-        "音声コンテナを変更"
+        t("音声コンテナを変更")
     };
     let accessibility = if disabled {
-        format!("音声コンテナ: {}", current.label())
+        tf!("音声コンテナ: {}", t(current.label()))
     } else {
-        format!("音声コンテナ: {}（変更）", current.label())
+        tf!("音声コンテナ: {}（変更）", t(current.label()))
     };
 
     Button::new(("audio-container", item_id))
@@ -1268,7 +1268,7 @@ fn audio_container_menu(
         .small()
         .w_full()
         .icon(IconName::ChevronDown)
-        .label(current.label())
+        .label(t(current.label()))
         .tooltip(tooltip)
         .accessibility_label(accessibility)
         .disabled(disabled)
@@ -1277,8 +1277,8 @@ fn audio_container_menu(
                 let menu_model = model.clone();
                 menu = menu.item(described_menu_item(
                     SharedString::from(item_id.to_string()),
-                    container.label(),
-                    container.description(),
+                    t(container.label()),
+                    t(container.description()),
                     container == current,
                     move |cx| {
                         menu_model.update(cx, |model, cx| {
@@ -1304,19 +1304,19 @@ fn audio_codec_menu(
     let item_id = item.id();
     let preset = AudioCodecPreset::from_audio_priority(item.audio_codec_priority());
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(preset.label(), cx);
+        return read_only_value(t(preset.label()), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
-        "ダウンロード中は変更できません"
+        t("ダウンロード中は変更できません")
     } else {
-        "音声コーデックのプリセットを変更"
+        t("音声コーデックのプリセットを変更")
     };
     let accessibility = if disabled {
-        format!("音声コーデック: {}", preset.label())
+        tf!("音声コーデック: {}", t(preset.label()))
     } else {
-        format!("音声コーデック: {}（変更）", preset.label())
+        tf!("音声コーデック: {}（変更）", t(preset.label()))
     };
     let menu_model = model.clone();
     let editor_model = editor.clone();
@@ -1330,7 +1330,7 @@ fn audio_codec_menu(
                 .small()
                 .w_full()
                 .icon(IconName::ChevronDown)
-                .label(preset.label())
+                .label(t(preset.label()))
                 .tooltip(tooltip)
                 .accessibility_label(accessibility)
                 .disabled(disabled)
@@ -1340,8 +1340,8 @@ fn audio_codec_menu(
                         let editor = editor_model.clone();
                         menu = menu.item(preset_menu_item(
                             SharedString::from(item_id.to_string()),
-                            choice.label(),
-                            choice.description(),
+                            t(choice.label()),
+                            t(choice.description()),
                             audio_priority_label(&choice.priority()),
                             choice == preset,
                             move |cx| {
@@ -1402,19 +1402,19 @@ fn container_menu(
     let current = item.container();
     let _quality = item.quality();
     if access == SettingsAccess::ReadOnly {
-        return read_only_value(current.label(), cx);
+        return read_only_value(t(current.label()), cx);
     }
 
     let disabled = access == SettingsAccess::Disabled;
     let tooltip = if disabled {
-        "ダウンロード中は変更できません"
+        t("ダウンロード中は変更できません")
     } else {
-        "映像コンテナを変更"
+        t("映像コンテナを変更")
     };
     let accessibility = if disabled {
-        format!("映像コンテナ: {}", current.label())
+        tf!("映像コンテナ: {}", t(current.label()))
     } else {
-        format!("映像コンテナ: {}（変更）", current.label())
+        tf!("映像コンテナ: {}（変更）", t(current.label()))
     };
 
     Button::new(("container", item_id))
@@ -1422,7 +1422,7 @@ fn container_menu(
         .small()
         .w_full()
         .icon(IconName::ChevronDown)
-        .label(current.label())
+        .label(t(current.label()))
         .tooltip(tooltip)
         .accessibility_label(accessibility)
         .disabled(disabled)
@@ -1431,8 +1431,8 @@ fn container_menu(
                 let menu_model = model.clone();
                 menu = menu.item(described_menu_item(
                     SharedString::from(item_id.to_string()),
-                    container.label(),
-                    container.description(),
+                    t(container.label()),
+                    t(container.description()),
                     container == current,
                     move |cx| {
                         menu_model.update(cx, |model, cx| {
@@ -1468,12 +1468,12 @@ fn destination_menu(
     }
     let disabled = access == SettingsAccess::Disabled;
     let accessibility = if disabled {
-        format!("DLフォルダ: {current}")
+        tf!("DLフォルダ: {}", current)
     } else {
-        format!("DLフォルダ: {current}（変更）")
+        tf!("DLフォルダ: {}（変更）", current)
     };
     let tooltip = if disabled {
-        "ダウンロード中は変更できません".to_string()
+        t("ダウンロード中は変更できません").to_string()
     } else {
         current.clone()
     };
@@ -1655,9 +1655,9 @@ fn actions_cell(
                 Button::new(("pause", pause_id))
                     .xsmall()
                     .icon(IconName::Pause)
-                    .label("一時停止")
-                    .tooltip("この項目のダウンロードを一時停止")
-                    .accessibility_label(format!("一時停止: {item_url}"))
+                    .label(t("一時停止"))
+                    .tooltip(t("この項目のダウンロードを一時停止"))
+                    .accessibility_label(tf!("一時停止: {}", item_url))
                     .on_click(move |_, window, cx| {
                         let result = pause_downloads
                             .update(cx, |manager, cx| manager.pause_item(pause_id, cx));
@@ -1672,9 +1672,9 @@ fn actions_cell(
                 Button::new(("resume", resume_id))
                     .xsmall()
                     .icon(IconName::Play)
-                    .label("再開")
-                    .tooltip("この項目のダウンロードを再開")
-                    .accessibility_label(format!("再開: {item_url}"))
+                    .label(t("再開"))
+                    .tooltip(t("この項目のダウンロードを再開"))
+                    .accessibility_label(tf!("再開: {}", item_url))
                     .disabled(!actions.resume_enabled)
                     .on_click(move |_, window, cx| {
                         let started = resume_downloads
@@ -1682,7 +1682,7 @@ fn actions_cell(
                         if !started {
                             window.push_notification(
                                 Notification::warning(
-                                    "再開できませんでした。ほかのダウンロードの完了後に再試行してください。",
+                                    t("再開できませんでした。ほかのダウンロードの完了後に再試行してください。"),
                                 ),
                                 cx,
                             );
@@ -1696,9 +1696,9 @@ fn actions_cell(
                     .xsmall()
                     .danger()
                     .icon(IconName::X)
-                    .label("キャンセル")
-                    .tooltip("ダウンロードを中止してキューから削除")
-                    .accessibility_label(format!("キャンセル: {item_url}"))
+                    .label(t("キャンセル"))
+                    .tooltip(t("ダウンロードを中止してキューから削除"))
+                    .accessibility_label(tf!("キャンセル: {}", item_url))
                     .on_click(move |_, window, cx| {
                         let result = cancel_downloads
                             .update(cx, |manager, cx| manager.cancel_item(cancel_id, cx));
@@ -1713,13 +1713,13 @@ fn actions_cell(
                 Button::new(("retry", retry_id))
                     .xsmall()
                     .icon(IconName::RotateCcw)
-                    .label("再試行")
+                    .label(t("再試行"))
                     .tooltip(if running {
-                        "実行中は再試行できません"
+                        t("実行中は再試行できません")
                     } else {
-                        "再試行"
+                        t("再試行")
                     })
-                    .accessibility_label(format!("再試行: {item_url}"))
+                    .accessibility_label(tf!("再試行: {}", item_url))
                     .disabled(!actions.retry_enabled)
                     .on_click(move |_, _, cx| {
                         retry_model.update(cx, |model, cx| {
@@ -1735,13 +1735,13 @@ fn actions_cell(
                 Button::new(("remove", remove_id))
                     .xsmall()
                     .icon(IconName::X)
-                    .label("削除")
+                    .label(t("削除"))
                     .tooltip(if running {
-                        "実行中は削除できません"
+                        t("実行中は削除できません")
                     } else {
-                        "キューから削除"
+                        t("キューから削除")
                     })
-                    .accessibility_label(format!("キューから削除: {item_url}"))
+                    .accessibility_label(tf!("キューから削除: {}", item_url))
                     .disabled(!actions.remove_enabled)
                     .on_click(move |_, _, cx| {
                         remove_model.update(cx, |model, cx| {
@@ -1757,9 +1757,9 @@ fn actions_cell(
                 Button::new(("play", item.id()))
                     .xsmall()
                     .icon(IconName::Play)
-                    .label("再生")
-                    .tooltip("既定のアプリで再生")
-                    .accessibility_label(format!("再生: {item_url}"))
+                    .label(t("再生"))
+                    .tooltip(t("既定のアプリで再生"))
+                    .accessibility_label(tf!("再生: {}", item_url))
                     .on_click(move |_, window, cx| {
                         let window_handle = window.window_handle();
                         let files = files.clone();
@@ -1771,9 +1771,7 @@ fn actions_cell(
                             if let Err(error) = result {
                                 cx.update_window(window_handle, |_, window, cx| {
                                     window.push_notification(
-                                        Notification::error(format!(
-                                            "ファイルを再生できませんでした: {error}"
-                                        )),
+                                        Notification::error(tf!("ファイルを再生できませんでした: {}", error)),
                                         cx,
                                     );
                                 })

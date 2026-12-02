@@ -1,5 +1,7 @@
 //! 動画URLを1件入力してすぐにダウンロードする画面。
 
+use crate::application::i18n::t;
+use crate::tf;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -82,6 +84,71 @@ pub struct QuickDownloadView {
 }
 
 impl QuickDownloadView {
+    /// 表示言語の変更に合わせて、プルダウンの選択肢を作り直す。
+    pub fn relabel_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.quality.read(cx).selected_index(cx);
+        self.quality.update(cx, |state, cx| {
+            state.set_items(
+                Quality::ALL.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.audio.read(cx).selected_index(cx);
+        self.audio.update(cx, |state, cx| {
+            state.set_items(
+                AudioQuality::ALL.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.container.read(cx).selected_index(cx);
+        self.container.update(cx, |state, cx| {
+            state.set_items(
+                Container::VIDEO.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.video_codec.read(cx).selected_index(cx);
+        self.video_codec.update(cx, |state, cx| {
+            state.set_items(
+                VideoCodecPreset::ALL
+                    .iter()
+                    .map(|preset| t(preset.label()))
+                    .collect(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.audio_container.read(cx).selected_index(cx);
+        self.audio_container.update(cx, |state, cx| {
+            state.set_items(
+                Container::AUDIO.map(|item| t(item.label())).to_vec(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        let selected = self.audio_codec.read(cx).selected_index(cx);
+        self.audio_codec.update(cx, |state, cx| {
+            state.set_items(
+                AudioCodecPreset::ALL
+                    .iter()
+                    .map(|preset| t(preset.label()))
+                    .collect(),
+                window,
+                cx,
+            );
+            state.set_selected_index(selected, window, cx);
+        });
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         queue: Entity<QueueModel>,
@@ -117,7 +184,7 @@ impl QuickDownloadView {
         };
         let quality = cx.new(|cx| {
             SelectState::new(
-                Quality::ALL.map(Quality::label).to_vec(),
+                Quality::ALL.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(default_quality.index())),
                 window,
                 cx,
@@ -125,7 +192,7 @@ impl QuickDownloadView {
         });
         let audio = cx.new(|cx| {
             SelectState::new(
-                AudioQuality::ALL.map(AudioQuality::label).to_vec(),
+                AudioQuality::ALL.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(default_audio.index())),
                 window,
                 cx,
@@ -137,7 +204,7 @@ impl QuickDownloadView {
             container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
         let container_labels = container_options
             .iter()
-            .map(|container| container.label())
+            .map(|container| t(container.label()))
             .collect::<Vec<_>>();
         let container = cx.new(|cx| {
             SelectState::new(
@@ -152,7 +219,7 @@ impl QuickDownloadView {
             SelectState::new(
                 VideoCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 Some(IndexPath::new(settings_snapshot.video_codec_preset_index())),
                 window,
@@ -161,7 +228,7 @@ impl QuickDownloadView {
         });
         let audio_container = cx.new(|cx| {
             SelectState::new(
-                Container::AUDIO.map(Container::label).to_vec(),
+                Container::AUDIO.map(|item| t(item.label())).to_vec(),
                 Some(IndexPath::new(container_index(
                     &Container::AUDIO,
                     settings_snapshot.audio_container(),
@@ -175,7 +242,7 @@ impl QuickDownloadView {
             SelectState::new(
                 AudioCodecPreset::ALL
                     .iter()
-                    .map(|preset| preset.label())
+                    .map(|preset| t(preset.label()))
                     .collect(),
                 Some(IndexPath::new(settings_snapshot.audio_codec_preset_index())),
                 window,
@@ -213,7 +280,7 @@ impl QuickDownloadView {
                 let quality = Quality::ALL
                     .iter()
                     .copied()
-                    .find(|quality| quality.label() == *label)
+                    .find(|quality| t(quality.label()) == *label)
                     .unwrap_or(DEFAULT_QUALITY);
                 this.sync_container(quality, window, cx);
             },
@@ -403,7 +470,7 @@ impl QuickDownloadView {
             .update(cx, |manager, cx| manager.start_item(id, cx))
         {
             self.action_error =
-                Some("開始できませんでした。一括ダウンロードから開始してください。".into());
+                Some(t("開始できませんでした。一括ダウンロードから開始してください。").into());
         }
         self.error_expanded = false;
         cx.notify();
@@ -428,7 +495,7 @@ impl QuickDownloadView {
             let id = redownload_id(self.queue.read(cx).items(), &url);
             let Some(id) = id else {
                 self.validation_error = None;
-                self.action_error = Some("このURLはすでにキューに追加されています。".into());
+                self.action_error = Some(t("このURLはすでにキューに追加されています。").into());
                 cx.notify();
                 return;
             };
@@ -545,7 +612,7 @@ impl QuickDownloadView {
             Some(id)
         });
         let Some(id) = id else {
-            self.action_error = Some("URLをキューに追加できませんでした。".into());
+            self.action_error = Some(t("URLをキューに追加できませんでした。").into());
             cx.notify();
             return;
         };
@@ -565,7 +632,7 @@ impl QuickDownloadView {
             if redownload {
                 self.job_id = Some(id);
                 self.action_error = Some(
-                    "再ダウンロードを開始できませんでした。キューに残しているため、後から開始できます。"
+                    t("再ダウンロードを開始できませんでした。キューに残しているため、後から開始できます。")
                         .into(),
                 );
             } else {
@@ -576,7 +643,7 @@ impl QuickDownloadView {
                 });
                 self.job_id = None;
                 self.action_error =
-                    Some("ダウンロードを開始できませんでした。もう一度お試しください。".into());
+                    Some(t("ダウンロードを開始できませんでした。もう一度お試しください。").into());
             }
         }
         cx.notify();
@@ -591,7 +658,7 @@ impl QuickDownloadView {
                 Quality::ALL
                     .iter()
                     .copied()
-                    .find(|quality| quality.label() == label)
+                    .find(|quality| t(quality.label()) == label)
             })
             .unwrap_or(self.default_quality)
     }
@@ -605,7 +672,7 @@ impl QuickDownloadView {
                 AudioQuality::ALL
                     .iter()
                     .copied()
-                    .find(|audio| audio.label() == label)
+                    .find(|audio| t(audio.label()) == label)
             })
             .unwrap_or(self.default_audio)
     }
@@ -620,7 +687,7 @@ impl QuickDownloadView {
                 Container::ALL
                     .iter()
                     .copied()
-                    .find(|container| container.label() == label)
+                    .find(|container| t(container.label()) == label)
             })
             .unwrap_or_else(|| resolve_container(quality, None, self.default_container))
     }
@@ -719,7 +786,7 @@ impl QuickDownloadView {
                 Container::ALL
                     .iter()
                     .copied()
-                    .find(|container| container.label() == label)
+                    .find(|container| t(container.label()) == label)
             });
         self.set_container_selection(
             quality,
@@ -742,7 +809,10 @@ impl QuickDownloadView {
             .iter()
             .position(|container| *container == selected)
             .unwrap_or(0);
-        let labels: Vec<&'static str> = options.iter().map(|container| container.label()).collect();
+        let labels: Vec<&'static str> = options
+            .iter()
+            .map(|container| t(container.label()))
+            .collect();
         self.container.update(cx, |state, cx| {
             state.set_items(labels, window, cx);
             state.set_selected_index(Some(IndexPath::new(selected)), window, cx);
@@ -787,13 +857,13 @@ impl QuickDownloadView {
                                 div()
                                     .text_lg()
                                     .font_semibold()
-                                    .child("かんたんダウンロード"),
+                                    .child(t("かんたんダウンロード")),
                             )
                             .child(
                                 div()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("動画URLを1件貼り付けて、保存先を確認するだけで始められます。"),
+                                    .child(t("動画URLを1件貼り付けて、保存先を確認するだけで始められます。")),
                             ),
                     )
                     .child(
@@ -803,7 +873,7 @@ impl QuickDownloadView {
                             .child(
                                 Input::new(&self.url_input)
                                     .id("quick-url")
-                                    .aria_label("動画URL")
+                                    .aria_label(t("動画URL"))
                                     .content_type(InputContentType::Url)
                                     .w_full()
                                     .disabled(busy),
@@ -825,7 +895,7 @@ impl QuickDownloadView {
                                                 Button::new("quick-open-batch")
                                                     .small()
                                                     .outline()
-                                                    .label("一括ダウンロードを開く")
+                                                    .label(t("一括ダウンロードを開く"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         cx.emit(QuickDownloadEvent::OpenBatch);
                                                         this.validation_error = None;
@@ -839,14 +909,14 @@ impl QuickDownloadView {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(div().text_sm().font_medium().child("保存先"))
+                            .child(div().text_sm().font_medium().child(t("保存先")))
                             .child(
                                 Select::new(&self.destination)
                                     .id("quick-destination")
-                                    .accessibility_label("保存先")
+                                    .accessibility_label(t("保存先"))
                                     .w_full()
                                     .icon(IconName::Search)
-                                    .search_placeholder("保存先を検索")
+                                    .search_placeholder(t("保存先を検索"))
                                     .highlight_matches(true)
                                     .disabled(settings_disabled),
                             ),
@@ -861,7 +931,7 @@ impl QuickDownloadView {
                             } else {
                                 IconName::ChevronRight
                             })
-                            .label("詳細設定")
+                            .label(t("詳細設定"))
                             .disabled(settings_disabled)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.details_open = !this.details_open;
@@ -881,11 +951,11 @@ impl QuickDownloadView {
                                                 .w_full()
                                                 .min_w_0()
                                                 .gap_1()
-                                                .child(div().text_xs().font_medium().child("画質"))
+                                                .child(div().text_xs().font_medium().child(t("画質")))
                                                 .child(
                                                     Select::new(&self.quality)
                                                         .id("quick-quality")
-                                                        .accessibility_label("画質")
+                                                        .accessibility_label(t("画質"))
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 ),
@@ -911,11 +981,11 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
-                                                .child(div().text_xs().font_medium().child("映像コンテナ"))
+                                                .child(div().text_xs().font_medium().child(t("映像コンテナ")))
                                                 .child(
                                                     Select::new(&self.container)
                                                         .id("quick-container")
-                                                        .accessibility_label("映像コンテナ")
+                                                        .accessibility_label(t("映像コンテナ"))
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 )
@@ -942,11 +1012,11 @@ impl QuickDownloadView {
                                                 .h_full()
                                                 .justify_start()
                                                 .gap_1()
-                                                .child(div().text_xs().font_medium().child("映像コーデック"))
+                                                .child(div().text_xs().font_medium().child(t("映像コーデック")))
                                                 .child(
                                                     Select::new(&self.video_codec)
                                                         .id("quick-video-codec")
-                                                        .accessibility_label("映像コーデック")
+                                                        .accessibility_label(t("映像コーデック"))
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 )
@@ -1015,11 +1085,11 @@ impl QuickDownloadView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
-                                                .child(div().text_xs().font_medium().child("音声コンテナ"))
+                                                .child(div().text_xs().font_medium().child(t("音声コンテナ")))
                                                 .child(
                                                     Select::new(&self.audio_container)
                                                         .id("quick-audio-container")
-                                                        .accessibility_label("音声コンテナ")
+                                                        .accessibility_label(t("音声コンテナ"))
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 )
@@ -1046,11 +1116,11 @@ impl QuickDownloadView {
                                                 .h_full()
                                                 .justify_start()
                                                 .gap_1()
-                                                .child(div().text_xs().font_medium().child("音声コーデック"))
+                                                .child(div().text_xs().font_medium().child(t("音声コーデック")))
                                                 .child(
                                                     Select::new(&self.audio_codec)
                                                         .id("quick-audio-codec")
-                                                        .accessibility_label("音声コーデック")
+                                                        .accessibility_label(t("音声コーデック"))
                                                         .w_full()
                                                         .disabled(settings_disabled),
                                                 )
@@ -1115,9 +1185,9 @@ impl QuickDownloadView {
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if updating {
-                                    "更新処理中はダウンロードを開始できません。"
+                                    t("更新処理中はダウンロードを開始できません。")
                                 } else {
-                                    "別のダウンロードが実行中です。完了後に開始してください。"
+                                    t("別のダウンロードが実行中です。完了後に開始してください。")
                                 }),
                         )
                     })
@@ -1129,9 +1199,9 @@ impl QuickDownloadView {
                             .w_full()
                             .label(action.label())
                             .tooltip(if updating {
-                                "更新処理中は開始できません"
+                                t("更新処理中は開始できません")
                             } else if other_running {
-                                "別のダウンロードが実行中です"
+                                t("別のダウンロードが実行中です")
                             } else {
                                 "⌘Enter"
                             })
@@ -1147,8 +1217,8 @@ impl QuickDownloadView {
                                 .danger()
                                 .w_full()
                                 .icon(IconName::X)
-                                .label("キャンセル")
-                                .tooltip("ダウンロードを中止してキューから削除")
+                                .label(t("キャンセル"))
+                                .tooltip(t("ダウンロードを中止してキューから削除"))
                                 .disabled(updating)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.cancel_current(cx);
@@ -1173,7 +1243,7 @@ impl QuickDownloadView {
                         .text_sm()
                         .font_medium()
                         .text_color(cx.theme().muted_foreground)
-                        .child("ダウンロードすると、ここに進捗が表示されます。"),
+                        .child(t("ダウンロードすると、ここに進捗が表示されます。")),
                 )
                 .into_any_element();
         };
@@ -1237,7 +1307,7 @@ impl QuickDownloadView {
             let error = job
                 .error()
                 .cloned()
-                .unwrap_or_else(|| "ダウンロードに失敗しました。".into());
+                .unwrap_or_else(|| t("ダウンロードに失敗しました。").into());
             let short_error = error.lines().next().unwrap_or(&error).to_string();
             panel = panel.child(
                 div()
@@ -1251,9 +1321,9 @@ impl QuickDownloadView {
                         .xsmall()
                         .ghost()
                         .label(if self.error_expanded {
-                            "詳細を隠す"
+                            t("詳細を隠す")
                         } else {
-                            "詳細を表示"
+                            t("詳細を表示")
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.error_expanded = !this.error_expanded;
@@ -1275,7 +1345,7 @@ impl QuickDownloadView {
                         .small()
                         .outline()
                         .icon(IconName::Settings2)
-                        .label("ブラウザのCookieを設定")
+                        .label(t("ブラウザのCookieを設定"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(QuickDownloadEvent::OpenSettings);
                             this.error_expanded = false;
@@ -1303,7 +1373,7 @@ impl QuickDownloadView {
                 actions = actions.child(
                     Button::new(("quick-play", job.id()))
                         .icon(IconName::Play)
-                        .label("再生")
+                        .label(t("再生"))
                         .on_click(move |_, window, cx| {
                             let window_handle = window.window_handle();
                             let play_files = play_files.clone();
@@ -1317,8 +1387,9 @@ impl QuickDownloadView {
                                 if let Err(error) = result {
                                     cx.update_window(window_handle, |_, window, cx| {
                                         window.push_notification(
-                                            Notification::error(format!(
-                                                "ファイルを再生できませんでした: {error}"
+                                            Notification::error(tf!(
+                                                "ファイルを再生できませんでした: {}",
+                                                error
                                             )),
                                             cx,
                                         );
@@ -1333,7 +1404,7 @@ impl QuickDownloadView {
             actions = actions.child(
                 Button::new(("quick-open-folder", job.id()))
                     .icon(IconName::FolderOpen)
-                    .label("保存先を開く")
+                    .label(t("保存先を開く"))
                     .on_click(move |_, window, cx| {
                         let window_handle = window.window_handle();
                         let files = files.clone();
@@ -1345,8 +1416,9 @@ impl QuickDownloadView {
                             if let Err(error) = result {
                                 cx.update_window(window_handle, |_, window, cx| {
                                     window.push_notification(
-                                        Notification::error(format!(
-                                            "保存先を開けませんでした: {error}"
+                                        Notification::error(tf!(
+                                            "保存先を開けませんでした: {}",
+                                            error
                                         )),
                                         cx,
                                     );
@@ -1428,7 +1500,7 @@ mod tests {
     fn action_labels_follow_the_current_job() {
         assert_eq!(QuickAction::Start.label(), "ダウンロード");
         assert_eq!(QuickAction::Redownload.label(), "再ダウンロード");
-        assert_eq!(QuickAction::Pause.label(), "一時停止");
+        assert_eq!(QuickAction::Pause.label(), "一時停止する");
         assert_eq!(QuickAction::Resume.label(), "再開");
         assert_eq!(QuickAction::StartQueued.label(), "開始");
         assert_eq!(QuickAction::Retry.label(), "再試行");
