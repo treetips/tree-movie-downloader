@@ -48,6 +48,16 @@ impl AppViewModel {
     pub fn can_start_queue(running: bool, has_pending: bool) -> bool {
         !running && has_pending
     }
+
+    /// キューがない間だけ URL 追加ボタンを流光で強調する。
+    pub fn add_button_highlighted(empty: bool, running: bool) -> bool {
+        empty && Self::can_add_urls(running)
+    }
+
+    /// 開始できる項目がある間だけ開始ボタンを流光で強調する。
+    pub fn start_button_highlighted(running: bool, has_pending: bool, updating: bool) -> bool {
+        Self::can_start_queue(running, has_pending) && !updating
+    }
 }
 
 #[cfg(test)]
@@ -69,5 +79,17 @@ mod tests {
         assert!(!AppViewModel::can_start_queue(true, true));
         assert!(!AppViewModel::can_start_queue(false, false));
         assert!(!AppViewModel::can_start_queue(true, false));
+    }
+
+    #[test]
+    fn flowing_highlight_follows_the_next_action() {
+        assert!(AppViewModel::add_button_highlighted(true, false));
+        assert!(!AppViewModel::add_button_highlighted(false, false));
+        assert!(!AppViewModel::add_button_highlighted(true, true));
+
+        assert!(AppViewModel::start_button_highlighted(false, true, false));
+        assert!(!AppViewModel::start_button_highlighted(false, false, false));
+        assert!(!AppViewModel::start_button_highlighted(true, true, false));
+        assert!(!AppViewModel::start_button_highlighted(false, true, true));
     }
 }
