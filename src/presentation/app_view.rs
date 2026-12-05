@@ -2334,6 +2334,7 @@ impl AppView {
 
         // 流光で強調するときはプライマリの濃い塗りをやめ、淡い青の塗りにする。
         // 飽和した流光の枠が白い背景に対して際立つようにするため。
+        // 呼び出し元では highlighted は can_start と同じ条件で渡される。
         button = if highlighted {
             button
                 .custom(
@@ -2345,8 +2346,6 @@ impl AppView {
                 )
                 .large()
                 .font_semibold()
-        } else if can_start {
-            button.primary().large().font_semibold()
         } else {
             button
         };

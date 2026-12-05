@@ -25,7 +25,8 @@ const FLOWING_COLORS: [Hsla; 3] = [FLOWING_BLUE, FLOWING_SKY, FLOWING_PURPLE];
 ///
 /// 強調しないときは透明な枠だけを確保し、ボタンの大きさを変えない。
 /// 強調するときは枠をアニメーションするグラデーションにし、外側に影を付ける。
-/// 動きの不要な設定ではアニメーションは静止したグラデーションになる。
+/// 動きの不要な設定ではGPUIのアニメーション基盤がアニメーションを
+/// スケジュールせず開始状態のまま描画するため、静止したグラデーションになる。
 #[derive(IntoElement)]
 pub(crate) struct FlowingLightButton {
     animation_id: ElementId,
@@ -49,14 +50,22 @@ impl RenderOnce for FlowingLightButton {
         let radius = cx.theme().radius;
         let frame = div()
             .p(FLOWING_BORDER_WIDTH)
-            .rounded(radius + FLOWING_BORDER_WIDTH)
-            .child(self.child);
+            .rounded(radius + FLOWING_BORDER_WIDTH);
 
         if !self.highlighted {
-            return frame.into_any_element();
+            return frame.child(self.child).into_any_element();
         }
 
+        // 子ボタンの塗りが半透明でもグラデーションが内部まで透けないよう、
+        // 不透明な背景でボタンの背後を覆う。
+        let inner = div()
+            .rounded(radius)
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(self.child);
+
         frame
+            .child(inner)
             .shadow_sm()
             .with_animation(
                 self.animation_id,
