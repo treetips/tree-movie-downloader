@@ -48,6 +48,7 @@ use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_table::render_queue;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
+use crate::presentation::flowing_light_button::{FLOWING_BLUE, FlowingLightButton};
 use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
 use crate::presentation::settings::page::{
     SettingsPage, SettingsPageData, SettingsPageEvent, apply_theme, initial_wallpaper_source,
@@ -2244,14 +2245,23 @@ impl AppView {
         AppViewModel::can_start_queue(running, has_pending)
     }
 
+    fn add_button_highlighted(empty: bool, running: bool) -> bool {
+        AppViewModel::add_button_highlighted(empty, running)
+    }
+
+    fn start_button_highlighted(running: bool, has_pending: bool, updating: bool) -> bool {
+        AppViewModel::start_button_highlighted(running, has_pending, updating)
+    }
+
     fn render_toolbar(&self, empty: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.running(cx);
         let updating = self.is_updating(cx);
         let paused = self.paused_count(cx);
         let interrupted = paused > 0;
         let can_clear = Self::can_clear_queue(running, empty, updating);
-        let can_start =
-            Self::can_start_queue(running, self.queue.read(cx).has_pending()) && !updating;
+        let has_pending = self.queue.read(cx).has_pending();
+        let can_start = Self::can_start_queue(running, has_pending) && !updating;
+        let start_highlighted = Self::start_button_highlighted(running, has_pending, updating);
         let can_suspend = !updating && running;
         let can_cancel = !updating && interrupted;
         let clear_color = cx.theme().yellow;
@@ -2263,16 +2273,13 @@ impl AppView {
             .items_center()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(Self::add_urls_button("add-urls", running, cx))
-            .child(
-                Button::new("start-queue")
-                    .icon(IconName::Play)
-                    .label(t("開始する"))
-                    .tooltip(t("待機中・一時停止のキューを開始します。"))
-                    .disabled(!can_start)
-                    .when(can_start, |this| this.primary().large().font_semibold())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_pending(cx))),
-            )
+            .child(Self::add_urls_button(
+                "add-urls",
+                running,
+                Self::add_button_highlighted(empty, running),
+                cx,
+            ))
+            .child(Self::start_queue_button(can_start, start_highlighted, cx))
             .child(
                 Button::new("suspend-queue")
                     .icon(IconName::Pause)
@@ -2314,23 +2321,68 @@ impl AppView {
             )
     }
 
-    fn add_urls_button(id: &'static str, running: bool, cx: &mut Context<Self>) -> Button {
+    fn start_queue_button(
+        can_start: bool,
+        highlighted: bool,
+        cx: &mut Context<Self>,
+    ) -> FlowingLightButton {
+        let mut button = Button::new("start-queue")
+            .icon(IconName::Play)
+            .label(t("開始する"))
+            .tooltip(t("待機中・一時停止のキューを開始します。"))
+            .disabled(!can_start);
+
+        // 流光で強調するときはプライマリの濃い塗りをやめ、淡い青の塗りにする。
+        // 飽和した流光の枠が白い背景に対して際立つようにするため。
+        // 呼び出し元では highlighted は can_start と同じ条件で渡される。
+        button = if highlighted {
+            button
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(FLOWING_BLUE.opacity(0.18))
+                        .foreground(cx.theme().foreground)
+                        .hover(FLOWING_BLUE.opacity(0.28))
+                        .active(FLOWING_BLUE.opacity(0.38)),
+                )
+                .large()
+                .font_semibold()
+        } else {
+            button
+        };
+
+        FlowingLightButton::new(
+            "start-queue",
+            highlighted,
+            button.on_click(cx.listener(|this, _, _, cx| this.start_pending(cx))),
+        )
+    }
+
+    fn add_urls_button(
+        id: &'static str,
+        running: bool,
+        highlighted: bool,
+        cx: &mut Context<Self>,
+    ) -> FlowingLightButton {
         let can_add = Self::can_add_urls(running);
         let text_color = cx.theme().green;
 
-        Button::new(id)
-            .icon(IconName::Plus)
-            .label(t("URLを追加…"))
-            .tooltip(if running {
-                t("実行中はURLを追加できません")
-            } else {
-                t("URLを追加（⌘N）")
-            })
-            .disabled(!can_add)
-            .when(can_add, |this| {
-                this.secondary().large().font_bold().text_color(text_color)
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.open_add_urls_dialog(window, cx)))
+        FlowingLightButton::new(
+            id,
+            highlighted,
+            Button::new(id)
+                .icon(IconName::Plus)
+                .label(t("URLを追加…"))
+                .tooltip(if running {
+                    t("実行中はURLを追加できません")
+                } else {
+                    t("URLを追加（⌘N）")
+                })
+                .disabled(!can_add)
+                .when(can_add, |this| {
+                    this.secondary().large().font_bold().text_color(text_color)
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_urls_dialog(window, cx))),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2504,7 +2556,12 @@ fn render_empty_queue(running: bool, cx: &mut Context<AppView>) -> impl IntoElem
                 .text_color(cx.theme().muted_foreground),
         )
         .child(div().text_sm().font_medium().child(t("キューは空です")))
-        .child(AppView::add_urls_button("empty-add-urls", running, cx))
+        .child(AppView::add_urls_button(
+            "empty-add-urls",
+            running,
+            AppView::add_button_highlighted(true, running),
+            cx,
+        ))
 }
 
 fn format_bytes(value: u64) -> String {
