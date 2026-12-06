@@ -1,3 +1,6 @@
+# ADRはローカルで管理する
+/docs/adr
+
 # skillsはgit管理しない
 .agents/skills
 .dsh/*
