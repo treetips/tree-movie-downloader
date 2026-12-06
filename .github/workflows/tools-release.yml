@@ -24,9 +24,13 @@ on:
         required: false
         type: boolean
         default: false
+  # GitHub Actions の schedule は UTC で解釈される。
+  # 日本時間（UTC+9）の月・水・金 00:00 は、前日の日・火・木 15:00 UTC になる。
+  schedule:
+    - cron: '0 15 * * 0,2,4'
 
 concurrency:
-  group: tools-release-${{ github.workflow }}-${{ inputs.tag }}
+  group: tools-release-${{ github.workflow }}-${{ inputs.tag || 'tools-latest' }}
   cancel-in-progress: false
 
 permissions:
@@ -47,11 +51,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'tools-latest' }}
           YT_DLP_VERSION: ${{ inputs.yt_dlp_version }}
           FFMPEG_STATIC_TAG: ${{ inputs.ffmpeg_static_tag }}
           DENO_VERSION: ${{ inputs.deno_version }}
-          FORCE: ${{ inputs.force }}
+          FORCE: ${{ inputs.force || false }}
         run: |
           set -euo pipefail
           chmod +x tools/preflight-tools-release.sh
@@ -60,7 +64,7 @@ jobs:
       - name: Build tool assets
         if: steps.preflight.outputs.changed == 'true'
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'tools-latest' }}
           REPO_URL: https://github.com/${{ github.repository }}
           YT_DLP_VERSION: ${{ steps.preflight.outputs.yt_dlp_version }}
           FFMPEG_STATIC_TAG: ${{ steps.preflight.outputs.ffmpeg_static_tag }}
@@ -77,7 +81,7 @@ jobs:
         if: steps.preflight.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'tools-latest' }}
         run: |
           set -euo pipefail
           chmod +x tools/publish-tools-release.sh
