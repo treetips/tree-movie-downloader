@@ -29,14 +29,8 @@
 - 検証のためにアプリを起動した場合、検証終了後は必ずアプリを終了する。
 - PRを作成する前に [コードレビュー](./docs/design/code-review.md) する。レビュー対象はRust関連のみで `.md` 等のドキュメントは不要。
 
-## メンテナンス
-
-- Rustのバージョンは `rust-toolchain.toml` で管理する。
-- 依存は `Cargo.toml` で管理する。
-
 ## コーディング規約
 
-- `GPUIスキル` `GPUI Kitスキル` を活用する。
 - mainブランチへの直接pushは禁止。必ずfeatureブランチからPRを作成。
 - [Git運用ルール](./docs/design/git.md) [GitHub運用ルール](./docs/design/github.md) に従う。
 
