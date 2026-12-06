@@ -8,7 +8,7 @@ main への直接 push は禁止。feature ブランチから本PRを作る。
 ## 概要
 
 <!-- 何を・なぜ変更するかを書く（Why を中心に）。
-参照した仕様ドキュメント（docs/design/feature/...）や ADR（docs/adr/...）へのリンクを添える。 -->
+参照した仕様ドキュメント（docs/design/feature/...）へのリンクを添える。 -->
 
 ## 変更内容
 
