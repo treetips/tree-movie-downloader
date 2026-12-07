@@ -15,11 +15,34 @@ use gpui_kit::*;
 
 use crate::application::i18n::set_language;
 use crate::composition::build_services;
+use crate::domain::settings::{AppSettings, WindowSize};
 use crate::presentation::app_view::{
     AddUrls, AppView, CheckForUpdates, QuitApp, RetryFailed, StartOrPause, app_menus,
 };
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/images/icon-tree-01.png");
+const DEFAULT_WINDOW_WIDTH: f32 = 1280.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 820.0;
+const MIN_WINDOW_WIDTH: f32 = 1120.0;
+const MIN_WINDOW_HEIGHT: f32 = 700.0;
+const MAX_WINDOW_WIDTH: f32 = 7680.0;
+const MAX_WINDOW_HEIGHT: f32 = 4320.0;
+
+fn window_dimensions(settings: &AppSettings) -> (f32, f32) {
+    let saved = settings.window_size.unwrap_or(WindowSize {
+        width: DEFAULT_WINDOW_WIDTH,
+        height: DEFAULT_WINDOW_HEIGHT,
+    });
+    let size = saved.sanitized(
+        MIN_WINDOW_WIDTH,
+        MIN_WINDOW_HEIGHT,
+        MAX_WINDOW_WIDTH,
+        MAX_WINDOW_HEIGHT,
+        DEFAULT_WINDOW_WIDTH,
+        DEFAULT_WINDOW_HEIGHT,
+    );
+    (size.width, size.height)
+}
 
 /// アプリのアセット。GPUI Kitのアイコンカタログに、アプリアイコンを追加する。
 struct AppAssets;
@@ -106,7 +129,8 @@ fn main() {
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            set_language(services.settings.load().language);
+            let settings = services.settings.load();
+            set_language(settings.language);
             if cfg!(debug_assertions) {
                 set_dock_icon();
             }
@@ -137,12 +161,13 @@ fn main() {
 
             cx.set_menus(app_menus());
 
+            let (window_width, window_height) = window_dimensions(&settings);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(120.), px(90.)),
-                    size(px(1280.), px(820.)),
+                    size(px(window_width), px(window_height)),
                 ))),
-                window_min_size: Some(size(px(1120.), px(700.))),
+                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 ..TitleBar::window_options()
             };
 

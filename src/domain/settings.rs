@@ -304,6 +304,40 @@ fn default_audio_codec_priority() -> Vec<usize> {
     (0..7).collect()
 }
 
+/// 前回表示していたウィンドウのサイズ。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl WindowSize {
+    pub fn sanitized(
+        self,
+        min_width: f32,
+        min_height: f32,
+        max_width: f32,
+        max_height: f32,
+        fallback_width: f32,
+        fallback_height: f32,
+    ) -> Self {
+        let width = if self.width.is_finite() {
+            self.width
+        } else {
+            fallback_width
+        };
+        let height = if self.height.is_finite() {
+            self.height
+        } else {
+            fallback_height
+        };
+        Self {
+            width: width.clamp(min_width, max_width),
+            height: height.clamp(min_height, max_height),
+        }
+    }
+}
+
 /// 設定ファイル。存在しない、または壊れている場合は既定値を使う。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -347,6 +381,7 @@ pub struct AppSettings {
     pub audio_codec_custom_priority: Vec<usize>,
     pub retries: usize,
     pub cookies_from_browser: CookieBrowser,
+    pub window_size: Option<WindowSize>,
 }
 
 impl Default for AppSettings {
@@ -380,6 +415,7 @@ impl Default for AppSettings {
             audio_codec_custom_priority: default_audio_codec_priority(),
             retries: 3,
             cookies_from_browser: CookieBrowser::None,
+            window_size: None,
         }
     }
 }
@@ -439,6 +475,10 @@ mod tests {
             quality_index: 2,
             audio_index: 1,
             container_index: 1,
+            window_size: Some(WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            }),
             ..AppSettings::default()
         };
 
@@ -460,6 +500,64 @@ mod tests {
         assert_eq!(restored.quality_index, 2);
         assert_eq!(restored.audio_index, 1);
         assert_eq!(restored.container_index, 1);
+        assert_eq!(
+            restored.window_size,
+            Some(WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            })
+        );
+    }
+
+    #[test]
+    fn saved_window_size_is_restored() {
+        let size = WindowSize {
+            width: 1440.0,
+            height: 900.0,
+        }
+        .sanitized(1120.0, 700.0, 7680.0, 4320.0, 1280.0, 820.0);
+
+        assert_eq!(
+            size,
+            WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_window_size_falls_back_and_undersized_values_are_clamped() {
+        let size = WindowSize {
+            width: 800.0,
+            height: f32::NAN,
+        }
+        .sanitized(1120.0, 700.0, 7680.0, 4320.0, 1280.0, 820.0);
+
+        assert_eq!(
+            size,
+            WindowSize {
+                width: 1120.0,
+                height: 820.0,
+            }
+        );
+    }
+
+    #[test]
+    fn oversized_window_size_is_clamped() {
+        let size = WindowSize {
+            width: 1.0e30,
+            height: 900.0,
+        }
+        .sanitized(1120.0, 700.0, 7680.0, 4320.0, 1280.0, 820.0);
+
+        assert_eq!(
+            size,
+            WindowSize {
+                width: 7680.0,
+                height: 900.0,
+            }
+        );
     }
 
     #[test]

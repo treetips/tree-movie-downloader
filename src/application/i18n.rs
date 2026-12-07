@@ -379,6 +379,7 @@ fn english(japanese: &str) -> &str {
         "DLフォルダ: {}" => "DL folder: {}",
         "DLフォルダ: {}（変更）" => "DL folder: {} (changed)",
         "この項目のダウンロードを一時停止" => "Pause this download",
+        "一時停止" => "Pause",
         "一時停止: {}" => "Paused: {}",
         "この項目のダウンロードを再開" => "Resume this download",
         "再開: {}" => "Resumed: {}",
@@ -398,6 +399,16 @@ fn english(japanese: &str) -> &str {
         "既定のアプリで再生" => "Play with the default app",
         "再生: {}" => "Playing: {}",
         "ファイルを再生できませんでした: {}" => "Could not play the file: {}",
+        "操作1" => "Actions 1",
+        "操作2" => "Actions 2",
+        "URLをコピー" => "Copy URL",
+        "タイトルをコピー" => "Copy title",
+        "URLをコピー: {}" => "Copy URL: {}",
+        "タイトルをコピー: {}" => "Copy title: {}",
+        "URLをクリップボードにコピーしました" => "URL copied to the clipboard",
+        "タイトルをクリップボードにコピーしました" => {
+            "Title copied to the clipboard"
+        }
         "{}のキューを空にしますか？" => "Clear the queue for {}?",
         "{}の待機中・失敗・完了を含むすべての項目がキューから削除されます。ダウンロード済みのファイルは削除されません。" => {
             "All pending, failed, and completed items for {} will be removed. Downloaded files are kept."

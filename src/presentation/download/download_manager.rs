@@ -349,9 +349,9 @@ impl DownloadManager {
                             cx.notify();
                         });
                     }
-                    DownloadEvent::Completed { id, path, .. } => {
+                    DownloadEvent::Completed { id, path, size, .. } => {
                         queue.update(cx, |model, cx| {
-                            model.complete_item(id, path.as_deref());
+                            model.complete_item_with_size(id, path.as_deref(), size.as_deref());
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
                         });
@@ -372,10 +372,11 @@ impl DownloadManager {
                         path,
                         title,
                         thumbnail_url,
+                        size,
                     } => {
                         let generation = queue.update(cx, |model, cx| {
                             model.set_item_metadata(id, title.as_deref(), thumbnail_url.as_deref());
-                            model.skip_already_downloaded(id, &path);
+                            model.skip_already_downloaded_with_size(id, &path, size.as_deref());
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
                             model.thumbnail_generation(id)

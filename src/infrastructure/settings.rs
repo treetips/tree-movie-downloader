@@ -433,7 +433,7 @@ mod tests {
     use super::*;
 
     use crate::domain::app::{APP_NAME, APP_VERSION};
-    use crate::domain::settings::{AppearanceMode, CookieBrowser, FontScale};
+    use crate::domain::settings::{AppearanceMode, CookieBrowser, FontScale, WindowSize};
 
     #[test]
     fn settings_save_and_load_round_trip() {
@@ -446,6 +446,10 @@ mod tests {
             wallpaper_opacity: 0.25,
             destinations: vec!["/tmp/saved".into()],
             cookies_from_browser: CookieBrowser::Chrome,
+            window_size: Some(WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            }),
             ..AppSettings::default()
         };
 
@@ -458,6 +462,13 @@ mod tests {
         assert_eq!(loaded.wallpaper_opacity, 0.25);
         assert_eq!(loaded.destinations, vec!["/tmp/saved"]);
         assert_eq!(loaded.cookies_from_browser, CookieBrowser::Chrome);
+        assert_eq!(
+            loaded.window_size,
+            Some(WindowSize {
+                width: 1440.0,
+                height: 900.0,
+            })
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

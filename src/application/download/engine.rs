@@ -50,6 +50,7 @@ pub(crate) enum DownloadEvent {
         id: u64,
         url: String,
         path: Option<String>,
+        size: Option<String>,
     },
     Failed {
         id: u64,
@@ -61,6 +62,7 @@ pub(crate) enum DownloadEvent {
         path: String,
         title: Option<String>,
         thumbnail_url: Option<String>,
+        size: Option<String>,
     },
     Metadata {
         id: u64,
@@ -165,6 +167,7 @@ mod tests {
             id: 1,
             url: "https://example.com".into(),
             path: None,
+            size: None,
         }));
         assert!(is_terminal_event(&DownloadEvent::Failed {
             id: 1,
@@ -176,6 +179,7 @@ mod tests {
             path: "/tmp/video.mp4".into(),
             title: None,
             thumbnail_url: None,
+            size: None,
         }));
         assert!(is_terminal_event(&DownloadEvent::Cancelled { id: 1 }));
         assert!(!is_terminal_event(&DownloadEvent::Progress {
