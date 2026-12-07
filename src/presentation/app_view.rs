@@ -42,7 +42,7 @@ use crate::domain::download::{
     ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index,
     video_priority_label,
 };
-use crate::domain::settings::WallpaperSource;
+use crate::domain::settings::{WallpaperSource, WindowSize};
 use crate::presentation::app_view_model::{AppViewModel, Page};
 use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
@@ -88,6 +88,7 @@ pub struct AppView {
     codec_editor_audio: Entity<CodecPriorityEditor>,
     settings_save_sender: smol::channel::Sender<StagedSettings>,
     _settings_save_task: Task<()>,
+    window_size_save_task: Option<Task<()>>,
     services: AppServices,
     url_input: Entity<TextareaState>,
     add_quality: Entity<SelectState<Vec<&'static str>>>,
@@ -333,6 +334,9 @@ impl AppView {
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
+            this.persist_window_size(window, cx);
+        });
 
         Self {
             tool_bootstrap,
@@ -351,6 +355,7 @@ impl AppView {
             codec_editor_audio,
             settings_save_sender,
             _settings_save_task: settings_save_task,
+            window_size_save_task: None,
             services,
             url_input,
             add_quality,
@@ -376,6 +381,7 @@ impl AppView {
                 quick_subscription,
                 bootstrap_subscription,
                 update_subscription,
+                window_bounds_subscription,
             ],
         }
     }
@@ -424,7 +430,66 @@ impl AppView {
         self.settings_ready = true;
         self.sync_add_container(DEFAULT_QUALITY, true, window, cx);
         self.restart_wallpaper_shuffle(cx);
+        self.persist_window_size(window, cx);
         cx.notify();
+    }
+
+    fn persist_window_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+            return;
+        };
+        let size = WindowSize {
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        };
+        let settings = {
+            let Some(data) = self.settings_data.as_mut() else {
+                return;
+            };
+            if data.settings.window_size == Some(size) {
+                return;
+            }
+            data.settings.window_size = Some(size);
+            let mut settings = self
+                .services
+                .settings
+                .cached()
+                .unwrap_or_else(|| data.settings.clone());
+            settings.window_size = Some(size);
+            settings
+        };
+        if let Some(page) = self.settings_page.as_ref() {
+            page.update(cx, |page, _| page.set_window_size(size));
+        }
+        let _ = self.services.settings.stage(&settings);
+
+        self.window_size_save_task = None;
+        let view = cx.entity().downgrade();
+        self.window_size_save_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = view.update(cx, |view, cx| view.queue_window_size_save(cx));
+        }));
+    }
+
+    fn queue_window_size_save(&mut self, _cx: &mut Context<Self>) {
+        let Some(data) = self.settings_data.as_ref() else {
+            return;
+        };
+        let Some(size) = data.settings.window_size else {
+            return;
+        };
+        let mut settings = self
+            .services
+            .settings
+            .cached()
+            .unwrap_or_else(|| data.settings.clone());
+        settings.window_size = Some(size);
+        let revision = self.services.settings.stage(&settings);
+        let _ = self
+            .settings_save_sender
+            .try_send(StagedSettings { settings, revision });
     }
 
     fn restart_wallpaper_shuffle(&mut self, cx: &mut Context<Self>) {

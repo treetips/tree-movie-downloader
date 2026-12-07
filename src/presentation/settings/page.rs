@@ -32,7 +32,7 @@ use crate::application::settings::{
 };
 use crate::domain::settings::{
     AppSettings, AppearanceMode, CookieBrowser, DEFAULT_FILENAME_TEMPLATE, FontScale, Language,
-    ShuffleInterval, WallpaperSource,
+    ShuffleInterval, WallpaperSource, WindowSize,
 };
 use crate::presentation::settings::theme::{hex_string, parse_hex};
 
@@ -739,6 +739,10 @@ impl SettingsPage {
             cx.emit(event);
         });
         cx.notify();
+    }
+
+    pub(crate) fn set_window_size(&mut self, size: WindowSize) {
+        self.settings.window_size = Some(size);
     }
 
     fn save(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {

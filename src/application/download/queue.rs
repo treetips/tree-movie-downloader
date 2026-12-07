@@ -1308,12 +1308,20 @@ impl Queue {
         }
     }
 
+    #[cfg(test)]
     pub fn complete_item(&mut self, id: u64, path: Option<&str>) {
+        self.complete_item_with_size(id, path, None);
+    }
+
+    pub fn complete_item_with_size(&mut self, id: u64, path: Option<&str>, size: Option<&str>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.status = ItemStatus::Completed;
             item.progress = 100.0;
             item.eta = None;
-            if item.total.as_ref() == UNKNOWN_PROGRESS {
+            if let Some(size) = size.filter(|size| !size.is_empty()) {
+                item.downloaded = size.into();
+                item.total = size.into();
+            } else if item.total.as_ref() == UNKNOWN_PROGRESS {
                 item.downloaded = "完了".into();
             } else {
                 item.downloaded = item.total.clone();
@@ -1477,7 +1485,12 @@ impl Queue {
     }
 
     /// 保存先に同じIDのダウンロード済みファイルがある項目を、取得せずスキップ済みにする。
+    #[cfg(test)]
     pub fn skip_already_downloaded(&mut self, id: u64, path: &str) {
+        self.skip_already_downloaded_with_size(id, path, None);
+    }
+
+    pub fn skip_already_downloaded_with_size(&mut self, id: u64, path: &str, size: Option<&str>) {
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
             return;
         };
@@ -1492,8 +1505,13 @@ impl Queue {
                 .file_stem()
                 .map(|stem| Arc::from(stem.to_string_lossy().as_ref()));
         }
-        item.downloaded = UNKNOWN_PROGRESS.into();
-        item.total = UNKNOWN_PROGRESS.into();
+        if let Some(size) = size.filter(|size| !size.is_empty()) {
+            item.downloaded = size.into();
+            item.total = size.into();
+        } else {
+            item.downloaded = UNKNOWN_PROGRESS.into();
+            item.total = UNKNOWN_PROGRESS.into();
+        }
         let site = item.site;
         let url = compact_url(&item.url);
         self.push_log_for_site(
@@ -1605,6 +1623,18 @@ mod tests {
         let item = model.items().last().unwrap();
         assert_eq!(item.status(), ItemStatus::Completed);
         assert_eq!(item.output_path(), None);
+    }
+
+    #[test]
+    fn completion_replaces_estimated_size_with_the_actual_file_size() {
+        let mut model = Queue::demo(default_downloads_dir());
+        model.set_item_progress(1, 99.0, "900 MB".into(), "1.0 GB".into(), None, None);
+
+        model.complete_item_with_size(1, Some("/tmp/video.mp4"), Some("1.1 GB"));
+
+        let item = model.item(1).expect("completed item");
+        assert_eq!(item.downloaded().as_ref(), "1.1 GB");
+        assert_eq!(item.total().as_ref(), "1.1 GB");
     }
 
     #[test]

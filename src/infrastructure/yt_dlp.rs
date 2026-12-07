@@ -64,7 +64,10 @@ impl DownloadEngine for YtDlpEngine {
 }
 
 enum RunOutcome {
-    Success(Option<String>),
+    Success {
+        path: Option<String>,
+        size: Option<String>,
+    },
     Failed(String),
     Cancelled,
 }
@@ -312,11 +315,13 @@ fn run_worker(
             let _ = tx.send_blocking(DownloadEvent::Cancelled { id: task.id });
             return;
         }
+        let size = output_size(std::slice::from_ref(&existing.path));
         let _ = tx.send_blocking(DownloadEvent::Skipped {
             id: task.id,
             path: existing.path,
             title: existing.title,
             thumbnail_url: existing.thumbnail_url,
+            size,
         });
         return;
     }
@@ -332,11 +337,12 @@ fn run_worker(
 
         attempt += 1;
         match run_once(&task, &cancel, &pid, &tx, &finished) {
-            RunOutcome::Success(path) => {
+            RunOutcome::Success { path, size } => {
                 let _ = tx.send_blocking(DownloadEvent::Completed {
                     id: task.id,
                     url: compact_url(&task.url),
                     path,
+                    size,
                 });
                 return;
             }
@@ -674,7 +680,11 @@ fn run_once(
                 [path] => Some(path.clone()),
                 _ => None,
             };
-            RunOutcome::Success(output_path)
+            let size = output_size(&paths);
+            RunOutcome::Success {
+                path: output_path,
+                size,
+            }
         }
         status => {
             if error_text.is_empty() {
@@ -991,6 +1001,18 @@ fn format_bytes(value: f64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[unit])
     }
+}
+
+fn output_size(paths: &[String]) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut total = 0u64;
+    for path in paths {
+        let metadata = std::fs::metadata(expand_path(path)).ok()?;
+        total = total.checked_add(metadata.len())?;
+    }
+    Some(format_bytes(total as f64))
 }
 
 fn format_eta(seconds: f64) -> String {
@@ -1370,6 +1392,7 @@ mod tests {
             path: "/tmp/video.mp4".into(),
             title: None,
             thumbnail_url: None,
+            size: None,
         })
         .expect("skipped items are terminal");
 
@@ -1383,6 +1406,7 @@ mod tests {
             id: 1,
             url: "https://example.com/video".into(),
             path: Some("/tmp/video.mp4".into()),
+            size: None,
         })
         .expect("completed items are terminal");
         assert!(completed.success);
@@ -1907,6 +1931,25 @@ mod tests {
         assert!(find_file_with_id(&directory, "abc1234").is_none());
 
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_the_actual_size_of_completed_output_files() {
+        let directory =
+            std::env::temp_dir().join(format!("tmd-output-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create temp dir");
+        let first = directory.join("first.mp4");
+        let second = directory.join("second.m4a");
+        std::fs::write(&first, vec![0; 1024]).expect("write first output");
+        std::fs::write(&second, vec![0; 1024]).expect("write second output");
+
+        assert_eq!(
+            output_size(&[first.display().to_string(), second.display().to_string()]),
+            Some("2.0 KB".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
