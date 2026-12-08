@@ -866,8 +866,6 @@ impl AppView {
             window.push_notification(Notification::warning(t("実行中はURLを追加できません")), cx);
             return;
         }
-        self.url_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
         let (quality, _audio) = {
             let settings = self.queue.read(cx).settings();
             (settings.quality(), settings.audio())
@@ -1296,9 +1294,6 @@ impl AppView {
                                         return;
                                     }
 
-                                    add_textarea.update(cx, |state, cx| {
-                                        state.set_value("", window, cx);
-                                    });
                                     window.close_dialog(cx);
                                     window.push_notification(
                                         Notification::success(tf!("{}件をキューに追加しました。画質などを確認して「開始する」を押してください。", added)),
