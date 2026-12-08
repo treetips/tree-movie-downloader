@@ -2352,6 +2352,35 @@ mod tests {
     }
 
     #[test]
+    fn extracts_video_ids_from_certain_urls() {
+        assert_eq!(
+            Site::video_id_from_url("https://www.youtube.com/watch?v=OHuNxItVx_A&list=PL1"),
+            Some("OHuNxItVx_A".to_string())
+        );
+        assert_eq!(
+            Site::video_id_from_url("https://youtu.be/OHuNxItVx_A?t=42"),
+            Some("OHuNxItVx_A".to_string())
+        );
+        assert_eq!(
+            Site::video_id_from_url("https://www.youtube.com/shorts/OHuNxItVx_A"),
+            Some("OHuNxItVx_A".to_string())
+        );
+        assert_eq!(
+            Site::video_id_from_url("https://www.bilibili.com/ja/video/BV1aa4y1u7Ct?p=2"),
+            Some("BV1aa4y1u7Ct".to_string())
+        );
+        assert_eq!(
+            Site::video_id_from_url("https://www.youtube.com/@channel/videos"),
+            None
+        );
+        assert_eq!(
+            Site::video_id_from_url("https://www.youtube.com/watch?v=short"),
+            None
+        );
+        assert_eq!(Site::video_id_from_url("https://vimeo.com/12345"), None);
+    }
+
+    #[test]
     fn urls_are_grouped_by_site_and_destination() {
         let mut model = Queue::demo(default_downloads_dir());
         let destination = "/tmp/downloads";

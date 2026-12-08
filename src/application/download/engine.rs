@@ -138,6 +138,16 @@ pub(crate) trait ThumbnailLoader: Send + Sync {
     fn load(&self, url: &str) -> Result<crate::domain::download::ThumbnailData, String>;
 }
 
+/// 事前スキップ判定で検出された、保存先に既存のファイル。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExistingFile {
+    pub(crate) id: u64,
+    pub(crate) path: String,
+    /// ファイル名から推定した表示用タイトル。
+    pub(crate) title: Option<String>,
+    pub(crate) size: Option<String>,
+}
+
 /// yt-dlp など、ダウンロードを実行する外部処理の port。
 pub(crate) trait DownloadEngine: Send + Sync {
     fn cookies_from_browser(&self) -> Option<String>;
@@ -146,6 +156,16 @@ pub(crate) trait DownloadEngine: Send + Sync {
 
     /// キャンセルした項目の部分ファイルを削除する。存在しない場合は何もしない。
     fn discard_partial(&self, path: &str);
+
+    /// 保存先に同じIDのファイルがある項目を並列に検出する（既定は検出なし）。
+    fn find_existing_files(
+        &self,
+        targets: &[(u64, String, String)],
+        _parallelism: usize,
+    ) -> Vec<ExistingFile> {
+        let _ = targets;
+        Vec::new()
+    }
 
     fn run(
         &self,

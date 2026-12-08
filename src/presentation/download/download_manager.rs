@@ -10,7 +10,7 @@ use std::thread;
 use gpui_kit::{AppContext as _, AsyncApp, Context, Entity};
 
 use crate::application::download::engine::{
-    ActiveDownload, CompletionReporter, DownloadEngine, DownloadEvent, TerminalKind,
+    ActiveDownload, CompletionReporter, DownloadEngine, DownloadEvent, ExistingFile, TerminalKind,
     ThumbnailLoader, is_terminal_event, terminal_feedback, terminal_kind,
 };
 use crate::application::download::scheduler::{
@@ -20,6 +20,14 @@ use crate::application::settings::SettingsStore;
 use crate::domain::download::{ItemStatus, Site};
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::thumbnail::Thumbnail;
+
+/// 事前チェック後に行う開始処理。
+#[derive(Clone, Copy)]
+enum FollowUp {
+    Site(Site),
+    Pending,
+    All,
+}
 
 /// スケジューリングを Application に委譲し、GPUI の状態更新とタスク起動を担当する。
 pub struct DownloadManager {
@@ -66,20 +74,16 @@ impl DownloadManager {
                     cx.notify();
                 });
             }
-            ToggleDecision::Start => self.start_site(site, cx),
+            ToggleDecision::Start => {
+                self.precheck_existing_downloads(Some(site), cx, FollowUp::Site(site));
+            }
             ToggleDecision::None => {}
         }
     }
 
     /// 待機中・一時停止の項目があるサイトを開始する。ツールバーの `開始する` から使う。
     pub fn start_pending_sites(&mut self, cx: &mut Context<Self>) {
-        let sites = {
-            let queue = self.queue.read(cx);
-            self.scheduler.pending_sites(queue)
-        };
-        for site in sites {
-            self.start_site(site, cx);
-        }
+        self.precheck_existing_downloads(None, cx, FollowUp::Pending);
     }
 
     pub fn log_expanded(&self, site: Site) -> bool {
@@ -102,9 +106,7 @@ impl DownloadManager {
         match decision {
             ToggleAllDecision::Pause => self.pause_all(cx),
             ToggleAllDecision::Start => {
-                for site in Site::ALL {
-                    self.start_site(site, cx);
-                }
+                self.precheck_existing_downloads(None, cx, FollowUp::All);
             }
         }
     }
@@ -152,6 +154,94 @@ impl DownloadManager {
     /// 指定した項目を直接開始する。完了後に同サイトの後続項目は自動開始しない。
     pub fn start_item(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
         self.start_item_with_force(id, false, cx)
+    }
+
+    /// 開始対象の項目群について、保存先に既存ファイルがあるものを
+    /// スキップ済みにする事前チェック。
+    ///
+    /// URLからIDが直接取れる項目だけを対象とし、保存先フォルダの走査を
+    /// 並列化して一括で行う（並列数はCPUコア数の半分程度に抑える）。
+    /// 対象は開始しようとしているサイトの待機中・一時停止中の項目に限る。
+    /// IDが取れない項目や見つからなかった項目は従来の処理に委ねる。
+    fn precheck_existing_downloads(
+        &mut self,
+        only_site: Option<Site>,
+        cx: &mut Context<Self>,
+        follow_up: FollowUp,
+    ) {
+        let parallelism = std::thread::available_parallelism()
+            .map(|count| (count.get() / 2).max(1))
+            .unwrap_or(1);
+        let targets = {
+            let queue = self.queue.read(cx);
+            queue
+                .items()
+                .iter()
+                .filter(|item| {
+                    matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued)
+                        && only_site.is_none_or(|site| item.site() == site)
+                })
+                .map(|item| {
+                    (
+                        item.id(),
+                        item.url().to_string(),
+                        item.destination().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        if targets.is_empty() {
+            self.run_follow_up(follow_up, cx);
+            return;
+        }
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { engine.find_existing_files(&targets, parallelism) })
+                .await;
+            let _ = this.update(cx, |manager, cx| {
+                manager.apply_existing_files(found, cx);
+                manager.run_follow_up(follow_up, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn run_follow_up(&mut self, follow_up: FollowUp, cx: &mut Context<Self>) {
+        match follow_up {
+            FollowUp::Site(site) => self.start_site(site, cx),
+            FollowUp::Pending => {
+                let sites = {
+                    let queue = self.queue.read(cx);
+                    self.scheduler.pending_sites(queue)
+                };
+                for site in sites {
+                    self.start_site(site, cx);
+                }
+            }
+            FollowUp::All => {
+                for site in Site::ALL {
+                    self.start_site(site, cx);
+                }
+            }
+        }
+    }
+
+    fn apply_existing_files(&mut self, found: Vec<ExistingFile>, cx: &mut Context<Self>) {
+        if found.is_empty() {
+            return;
+        }
+        self.queue.update(cx, |model, cx| {
+            for existing in &found {
+                model.skip_already_downloaded(
+                    existing.id,
+                    &existing.path,
+                    existing.size.as_deref(),
+                );
+            }
+            cx.emit(QueueEvent::Changed);
+            cx.notify();
+        });
     }
 
     /// 一時停止した項目を再開し、完了後は同サイトの後続項目を続ける。

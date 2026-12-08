@@ -1,6 +1,6 @@
 //! yt-dlp のプロセス実行、出力解析、リトライ、キャンセル。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -14,13 +14,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::application::download::engine::{
-    ActiveDownload, CompletionReporter, DownloadEngine, DownloadEvent, DownloadTask,
+    ActiveDownload, CompletionReporter, DownloadEngine, DownloadEvent, DownloadTask, ExistingFile,
     TerminalFeedback,
 };
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
 use crate::domain::download::{
-    AudioCodec, AudioQuality, Container, Quality, VideoCodec, compact_url, is_bilibili_url,
+    AudioCodec, AudioQuality, Container, Quality, Site, VideoCodec, compact_url, is_bilibili_url,
     yt_dlp_url,
 };
 use crate::infrastructure::file_actions::expand_path;
@@ -49,6 +49,14 @@ impl DownloadEngine for YtDlpEngine {
 
     fn discard_partial(&self, path: &str) {
         discard_partial(path);
+    }
+
+    fn find_existing_files(
+        &self,
+        targets: &[(u64, String, String)],
+        parallelism: usize,
+    ) -> Vec<ExistingFile> {
+        find_existing_files(targets, parallelism)
     }
 
     fn run(
@@ -871,18 +879,152 @@ fn output_path_value(value: Option<String>) -> Option<String> {
 }
 
 fn find_file_with_id(directory: &Path, id: &str) -> Option<PathBuf> {
-    std::fs::read_dir(directory)
-        .ok()?
+    list_media_files(directory)
+        .into_iter()
+        .find(|(_, name, _)| file_name_has_id(name, id))
+        .map(|(path, _, _)| path)
+}
+
+/// フォルダ直下のメディアファイル一覧を取得する。
+///
+/// 対象外ファイルと中身の無いファイルを除き、パス・ファイル名・文字列表現のサイズを返す。
+/// スキップ判定ではIDの数だけフォルダを走査せず、この一覧を共有して使う。
+fn list_media_files(directory: &Path) -> Vec<(PathBuf, String, String)> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.is_file()
-                && path.metadata().is_ok_and(|metadata| metadata.len() > 0)
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| !is_download_artifact(name) && file_name_has_id(name, id))
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = path.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() == 0 {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_string();
+            if is_download_artifact(&name) {
+                return None;
+            }
+            Some((path, name, format_bytes(metadata.len() as f64)))
         })
+        .collect()
+}
+
+type MediaListing = Vec<(PathBuf, String, String)>;
+type ListingCache = HashMap<PathBuf, Arc<MediaListing>>;
+
+/// URLから抽出したIDで、保存先フォルダ内の既存ファイルを並列に探す。
+///
+/// 大量に繰り返されるフォルダ走査を、保存先ごとの一覧取得にまとめる。
+/// 並列数はCPUコア数に対して控えめな値を受け取る。
+fn find_existing_files(targets: &[(u64, String, String)], parallelism: usize) -> Vec<ExistingFile> {
+    let prepared: Vec<(u64, String, PathBuf)> = targets
+        .iter()
+        .filter_map(|(id, url, destination)| {
+            let video_id = Site::video_id_from_url(url)?;
+            Some((*id, video_id, expand_path(destination)))
+        })
+        .collect();
+    if prepared.is_empty() {
+        return Vec::new();
+    }
+    if prepared.len() == 1 || parallelism <= 1 {
+        return collect_existing(&prepared);
+    }
+
+    let workers = parallelism.min(prepared.len());
+    let index = Arc::new(AtomicU64::new(0));
+    let prepared = Arc::new(prepared);
+    let cache: Arc<Mutex<ListingCache>> = Arc::new(Mutex::new(HashMap::new()));
+    let (result_tx, result_rx) = mpsc::channel::<Vec<ExistingFile>>();
+    let mut handles = Vec::new();
+    for _ in 0..workers {
+        let prepared = prepared.clone();
+        let index = index.clone();
+        let cache = cache.clone();
+        let result_tx = result_tx.clone();
+        handles.push(thread::spawn(move || {
+            let mut found = Vec::new();
+            let mut local: ListingCache = HashMap::new();
+            loop {
+                let position = index.fetch_add(1, Ordering::SeqCst) as usize;
+                if position >= prepared.len() {
+                    break;
+                }
+                let (id, video_id, destination) = &prepared[position];
+                let listing = listing_for(destination, &cache, &mut local);
+                if let Some((path, name, size)) = listing
+                    .iter()
+                    .find(|(_, name, _)| file_name_has_id(name, video_id))
+                {
+                    found.push(existing_file(*id, path, name, size));
+                }
+            }
+            let _ = result_tx.send(found);
+        }));
+    }
+    drop(result_tx);
+    let mut results = Vec::new();
+    for handle in handles {
+        if let Err(error) = handle.join() {
+            eprintln!("保存先フォルダの走査でエラーが発生しました: {error:?}");
+        }
+    }
+    while let Ok(mut found) = result_rx.try_recv() {
+        results.append(&mut found);
+    }
+    results
+}
+
+fn collect_existing(prepared: &[(u64, String, PathBuf)]) -> Vec<ExistingFile> {
+    let mut listings: ListingCache = HashMap::new();
+    let mut results = Vec::new();
+    for (id, video_id, destination) in prepared {
+        let listing = listings
+            .entry(destination.clone())
+            .or_insert_with(|| Arc::new(list_media_files(destination)));
+        if let Some((path, name, size)) = listing
+            .iter()
+            .find(|(_, name, _)| file_name_has_id(name, video_id))
+        {
+            results.push(existing_file(*id, path, name, size));
+        }
+    }
+    results
+}
+
+fn listing_for(
+    destination: &Path,
+    cache: &Arc<Mutex<ListingCache>>,
+    local: &mut ListingCache,
+) -> Arc<MediaListing> {
+    if let Some(listing) = local.get(destination) {
+        return listing.clone();
+    }
+    if let Ok(guard) = cache.lock()
+        && let Some(listing) = guard.get(destination)
+    {
+        let listing = listing.clone();
+        local.insert(destination.to_path_buf(), listing.clone());
+        return listing;
+    }
+    let listing = Arc::new(list_media_files(destination));
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(destination.to_path_buf(), listing.clone());
+    }
+    local.insert(destination.to_path_buf(), listing.clone());
+    listing
+}
+
+fn existing_file(id: u64, path: &Path, name: &str, size: &str) -> ExistingFile {
+    ExistingFile {
+        id,
+        path: path.display().to_string(),
+        title: Path::new(name)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned()),
+        size: Some(size.to_string()),
+    }
 }
 
 /// ダウンロード途中の一時ファイルと、動画に付随するファイルは対象外とする。
@@ -2001,6 +2143,37 @@ mod tests {
         assert!(find_file_with_id(&directory, "abc1234").is_none());
 
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn find_existing_files_searches_destinations_in_parallel() {
+        let directory =
+            std::env::temp_dir().join(format!("tmd-parallel-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create temp dir");
+        let mut targets = Vec::new();
+        for index in 0..20_u64 {
+            let video_id = format!("{index:011}");
+            std::fs::write(directory.join(format!("title [{video_id}].mp4")), b"video")
+                .expect("write media file");
+            targets.push((
+                100 + index,
+                format!("https://www.youtube.com/watch?v={video_id}"),
+                directory.display().to_string(),
+            ));
+        }
+        targets.push((
+            999,
+            "https://www.youtube.com/watch?v=99999999999".to_string(),
+            directory.display().to_string(),
+        ));
+
+        let found = find_existing_files(&targets, 4);
+        assert_eq!(found.len(), 20);
+        assert!(found.iter().all(|file| file.id != 999));
+        assert!(found.iter().all(|file| file.path.contains("title [")));
+
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

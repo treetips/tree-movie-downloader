@@ -33,6 +33,7 @@ use crate::presentation::download::activity_log::{logs_as_text, render_site_logs
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
+use crate::presentation::flowing_light_button::FlowingLightFrame;
 
 const W_STATUS: f32 = 72.;
 const W_URL: f32 = 240.;
@@ -510,8 +511,9 @@ fn queue_row(
         item.output_path().is_some(),
         item.title().is_some(),
     );
+    let is_running = item.status() == ItemStatus::Downloading;
 
-    h_flex()
+    let row = h_flex()
         .w_full()
         .h(row_height)
         .items_center()
@@ -554,7 +556,16 @@ fn queue_row(
             secondary_actions_cell(row_model, &item, running, files, actions),
             W_ACTIONS_2,
         ))
-        .into_any_element()
+        .into_any_element();
+
+    if is_running {
+        FlowingLightFrame::new(format!("queue-row-{}", item.id()), true, row)
+            .flat()
+            .without_shadow()
+            .into_any_element()
+    } else {
+        row
+    }
 }
 
 fn cell(content: impl IntoElement, width: f32) -> AnyElement {
