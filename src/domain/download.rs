@@ -539,6 +539,26 @@ pub fn display_url(url: &str) -> String {
         .to_string()
 }
 
+/// bilibili.com（`www.`付きを含む）URLなら (scheme, rest) を返す。
+fn bilibili_parts(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })?;
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.eq_ignore_ascii_case("bilibili.com") || host.eq_ignore_ascii_case("www.bilibili.com") {
+        Some((scheme, rest))
+    } else {
+        None
+    }
+}
+
+/// URLが bilibili.com（`www.`付きを含む）かどうか。
+pub fn is_bilibili_url(url: &str) -> bool {
+    bilibili_parts(url).is_some()
+}
+
 /// yt-dlp へ渡す URL を正規化する。
 ///
 /// bilibili の URL に言語プレフィックスが付いていると、yt-dlp の抽出器に
@@ -547,18 +567,10 @@ pub fn display_url(url: &str) -> String {
 /// 除去する。視聴位置を指定する `p` / `t` は保持する。
 /// それ以外の URL はそのまま返す。
 pub fn yt_dlp_url(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://").filter(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    }) else {
+    let Some((scheme, rest)) = bilibili_parts(url) else {
         return url.to_string();
     };
     let (authority, path_and_query) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host.split(':').next().unwrap_or(host);
-    if !host.eq_ignore_ascii_case("bilibili.com") && !host.eq_ignore_ascii_case("www.bilibili.com")
-    {
-        return url.to_string();
-    }
 
     let without_fragment = path_and_query.split('#').next().unwrap_or_default();
     let (path, query) = without_fragment
@@ -719,6 +731,26 @@ mod tests {
             "not-a-url",
         ] {
             assert_eq!(yt_dlp_url(url), url);
+        }
+    }
+
+    #[test]
+    fn recognizes_bilibili_urls() {
+        for url in [
+            "https://www.bilibili.com/video/BV1aa4y1u7Ct",
+            "https://bilibili.com/video/BV1aa4y1u7Ct",
+            "http://www.bilibili.com/video/BV1aa4y1u7Ct",
+            "HTTPS://WWW.BILIBILI.COM/video/BV1aa4y1u7Ct",
+        ] {
+            assert!(is_bilibili_url(url), "{url}");
+        }
+        for url in [
+            "https://www.youtube.com/watch?v=OHuNxItVx_A",
+            "https://bilibili.example.com/video/BV1",
+            "https://example.com/bilibili.com/video/BV1",
+            "not-a-url",
+        ] {
+            assert!(!is_bilibili_url(url), "{url}");
         }
     }
 }

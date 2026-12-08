@@ -20,7 +20,8 @@ use crate::application::download::engine::{
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
 use crate::domain::download::{
-    AudioCodec, AudioQuality, Container, Quality, VideoCodec, compact_url, yt_dlp_url,
+    AudioCodec, AudioQuality, Container, Quality, VideoCodec, compact_url, is_bilibili_url,
+    yt_dlp_url,
 };
 use crate::infrastructure::file_actions::expand_path;
 use crate::infrastructure::tools::{ToolPaths, is_executable_file};
@@ -288,6 +289,15 @@ fn apply_single_item_args(command: &mut Command, task: &DownloadTask) {
     }
 }
 
+/// bilibiliはログインCookieがないとRangeヘッダなしのリクエストを
+/// HTTP 403/567で拒否するため、チャンクダウンロードで常に
+/// 範囲指定リクエストを送るようにする。
+fn apply_bilibili_chunk_args(command: &mut Command, url: &str) {
+    if is_bilibili_url(url) {
+        command.arg("--http-chunk-size").arg("10M");
+    }
+}
+
 /// 環境変数が設定されていれば、設定画面の値より優先する。
 fn env_cookies_from_browser() -> Option<String> {
     std::env::var("YT_DLP_COOKIES_FROM_BROWSER")
@@ -297,7 +307,7 @@ fn env_cookies_from_browser() -> Option<String> {
 }
 
 fn run_worker(
-    task: DownloadTask,
+    mut task: DownloadTask,
     cancel: Arc<AtomicBool>,
     pid: Arc<AtomicU32>,
     tx: smol::channel::Sender<DownloadEvent>,
@@ -354,6 +364,15 @@ fn run_worker(
                 if cancel.load(Ordering::SeqCst) {
                     let _ = tx.send_blocking(DownloadEvent::Cancelled { id: task.id });
                     return;
+                }
+                if task.cookies_from_browser.is_some() && is_cookies_extraction_error(&error) {
+                    task.cookies_from_browser = None;
+                    let _ = tx.send_blocking(DownloadEvent::Warning {
+                        id: task.id,
+                        message: "ブラウザのCookieを読み取れなかったため、Cookieなしで再試行します。ログインが必要な動画は失敗する場合があります。"
+                            .to_string(),
+                    });
+                    continue;
                 }
                 if attempt >= max_attempts || is_fatal_error(&error) {
                     let _ = tx.send_blocking(DownloadEvent::Failed {
@@ -427,6 +446,7 @@ fn run_once(
         command.arg("--cookies-from-browser").arg(browser);
     }
     apply_single_item_args(&mut command, task);
+    apply_bilibili_chunk_args(&mut command, &task.url);
     apply_overwrite_args(&mut command, task);
     command
         .arg("--ignore-config")
@@ -1238,6 +1258,15 @@ fn deno_location() -> Option<PathBuf> {
         .find(|candidate| is_executable_file(candidate))
 }
 
+/// ブラウザCookieの読み取りに失敗したエラーか。
+fn is_cookies_extraction_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("cookie database")
+        || error.contains("cookies database")
+        || error.contains("cookies.binarycookies")
+        || (error.contains("cookies") && error.contains("operation not permitted"))
+}
+
 /// 再試行しても改善しないエラー。
 fn is_fatal_error(error: &str) -> bool {
     [
@@ -1266,6 +1295,10 @@ fn friendly_error(error: &str) -> String {
     if error.contains("Sign in to confirm") || error.contains("not a bot") {
         format!(
             "{error}\nYouTubeの認証が必要です。設定画面の「ブラウザのCookie」でログイン済みのブラウザを選ぶか、環境変数 YT_DLP_COOKIES_FROM_BROWSER（例: chrome / safari）を設定してください。"
+        )
+    } else if is_cookies_extraction_error(error) {
+        format!(
+            "{error}\nブラウザのCookieを読み取れませんでした。アプリにFull Disk Accessを許可するか、設定画面の「ブラウザのCookie」を見直してください。"
         )
     } else if error.contains("429") || error.contains("Too Many Requests") {
         format!("{error}\nYouTubeのレート制限です。時間をおいて再試行してください。")
@@ -1738,6 +1771,43 @@ mod tests {
         let mut command = Command::new("yt-dlp");
         apply_single_item_args(&mut command, &task);
         assert!(args(&command).is_empty());
+    }
+
+    #[test]
+    fn bilibili_downloads_use_chunked_ranges() {
+        fn args(command: &Command) -> Vec<String> {
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        }
+
+        let mut command = Command::new("yt-dlp");
+        apply_bilibili_chunk_args(&mut command, "https://www.bilibili.com/video/BV1aa4y1u7Ct");
+        assert_eq!(args(&command), vec!["--http-chunk-size", "10M"]);
+
+        let mut command = Command::new("yt-dlp");
+        apply_bilibili_chunk_args(&mut command, "https://www.youtube.com/watch?v=x");
+        assert!(args(&command).is_empty());
+    }
+
+    #[test]
+    fn detects_cookie_extraction_errors() {
+        assert!(is_cookies_extraction_error(
+            "ERROR: could not find firefox cookies database in '/Users/tester/Library/Application Support/Firefox/Profiles'"
+        ));
+        assert!(is_cookies_extraction_error(
+            "ERROR: [Errno 1] Operation not permitted: '/Users/tester/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'"
+        ));
+        assert!(is_cookies_extraction_error(
+            "ERROR: [Errno 1] Operation not permitted: '/Users/tester/Library/Application Support/Google/Chrome/Default/Cookies'"
+        ));
+        assert!(is_cookies_extraction_error(
+            "ERROR: could not find chromium cookie database"
+        ));
+        assert!(!is_cookies_extraction_error(
+            "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+        ));
     }
 
     #[test]
