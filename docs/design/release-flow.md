@@ -17,6 +17,9 @@
 
 対象はRustソース・アセット・`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`・`tools/` 配下のスクリプト・CIとRelease Toolsのワークフローです。
 
+- CIがランナー不足等でキャンセルされた場合は、`.github/workflows/ci-auto-rerun.yml` が自動で再実行します（最大5回まで）。
+- CIの `concurrency` は実行中をキャンセルしません。新規実行は直前の実行を待ってから開始されます。
+
 ## アプリ本体のリリースフロー
 
 アプリ本体は `.github/workflows/release.yml` でリリースする。
