@@ -1646,10 +1646,12 @@ impl ItemActions {
         has_title: bool,
     ) -> Self {
         let retry_enabled = status == ItemStatus::Failed && !running;
-        let remove_enabled = matches!(
-            status,
-            ItemStatus::Queued | ItemStatus::Failed | ItemStatus::Completed | ItemStatus::Skipped
-        ) && !running;
+        // スキップ済みはダウンロード実行中であっても削除できる。
+        let remove_enabled = status == ItemStatus::Skipped
+            || (matches!(
+                status,
+                ItemStatus::Queued | ItemStatus::Failed | ItemStatus::Completed
+            ) && !running);
         Self {
             pause_enabled: status == ItemStatus::Downloading,
             resume_enabled: status == ItemStatus::Paused && !updating,
@@ -1862,7 +1864,7 @@ fn secondary_actions_cell(
                     action_button(("remove", remove_id))
                         .icon(IconName::X)
                         .label(t("削除"))
-                        .tooltip(if running {
+                        .tooltip(if running && item.status() != ItemStatus::Skipped {
                             t("実行中は削除できません")
                         } else {
                             t("キューから削除")
@@ -1929,6 +1931,14 @@ mod tests {
         );
         assert_eq!(
             actions(ItemStatus::Skipped, false),
+            (false, false, false, false, true, true, true, false)
+        );
+    }
+
+    #[test]
+    fn skipped_items_can_be_removed_while_running() {
+        assert_eq!(
+            actions(ItemStatus::Skipped, true),
             (false, false, false, false, true, true, true, false)
         );
     }
