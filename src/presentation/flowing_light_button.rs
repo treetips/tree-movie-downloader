@@ -1,7 +1,7 @@
-//! 次の操作を案内するボタンの流光枠。
+//! 次の操作を案内するボタンの流光枠と、実行中の行を目立たせる流光枠。
 //!
 //! Google の流光デザイン（Gemini のグラデーション枠のように、青から紫の
-//! グラデーションが流れる表現）を、ボタンの周囲に回す。
+//! グラデーションが流れる表現）を、ボタンの周囲や行の周囲に回す。
 
 use std::time::Duration;
 
@@ -21,58 +21,128 @@ const FLOWING_PURPLE: Hsla = hsla(0.7283, 0.7143, 0.7255, 1.0);
 /// 流光が巡る色の並び。
 const FLOWING_COLORS: [Hsla; 3] = [FLOWING_BLUE, FLOWING_SKY, FLOWING_PURPLE];
 
-/// ボタンを流光枠で囲むラッパー。
+/// 流光枠で子要素を囲むラッパー。
 ///
-/// 強調しないときは透明な枠だけを確保し、ボタンの大きさを変えない。
-/// 強調するときは枠をアニメーションするグラデーションにし、外側に影を付ける。
+/// 強調しないときは透明な枠だけを確保し、見た目と大きさを変えない。
+/// 強調するときは枠をアニメーションするグラデーションにする。
 /// 動きの不要な設定ではGPUIのアニメーション基盤がアニメーションを
 /// スケジュールせず開始状態のまま描画するため、静止したグラデーションになる。
 #[derive(IntoElement)]
-pub(crate) struct FlowingLightButton {
+pub(crate) struct FlowingLightFrame {
     animation_id: ElementId,
     highlighted: bool,
+    border_width: Pixels,
+    radius: Pixels,
+    shadow: bool,
     child: AnyElement,
 }
 
-impl FlowingLightButton {
-    /// `id` は包むボタンの識別子。アニメーションの識別子はここから導く。
-    pub(crate) fn new(id: &'static str, highlighted: bool, child: impl IntoElement) -> Self {
+impl FlowingLightFrame {
+    /// `id` はアニメーションの識別子のもとになる文字列。
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        highlighted: bool,
+        child: impl IntoElement,
+    ) -> Self {
+        Self::with_radius(id, highlighted, px(0.), child)
+    }
+
+    pub(crate) fn with_radius(
+        id: impl Into<SharedString>,
+        highlighted: bool,
+        radius: Pixels,
+        child: impl IntoElement,
+    ) -> Self {
         Self {
-            animation_id: ElementId::from(format!("{id}-flowing-light")),
+            animation_id: ElementId::from(format!("{}-flowing-light", id.into())),
             highlighted,
+            border_width: FLOWING_BORDER_WIDTH,
+            radius,
+            shadow: true,
             child: child.into_any_element(),
+        }
+    }
+
+    /// 強調しないときも枠の厚みを確保せず、通常の描画にする。
+    pub(crate) fn flat(self) -> Self {
+        Self {
+            border_width: px(0.),
+            ..self
+        }
+    }
+
+    /// 枠の外側に影を付けない。
+    pub(crate) fn without_shadow(self) -> Self {
+        Self {
+            shadow: false,
+            ..self
         }
     }
 }
 
-impl RenderOnce for FlowingLightButton {
+impl RenderOnce for FlowingLightFrame {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let radius = cx.theme().radius;
-        let frame = div()
-            .p(FLOWING_BORDER_WIDTH)
-            .rounded(radius + FLOWING_BORDER_WIDTH);
+        let border_width = if self.highlighted {
+            self.border_width
+        } else {
+            FLOWING_BORDER_WIDTH
+        };
+        let frame = div().p(border_width).rounded(self.radius + border_width);
 
         if !self.highlighted {
             return frame.child(self.child).into_any_element();
         }
 
-        // 子ボタンの塗りが半透明でもグラデーションが内部まで透けないよう、
-        // 不透明な背景でボタンの背後を覆う。
+        // 子要素の塗りが半透明でもグラデーションが内部まで透けないよう、
+        // 不透明な背景で背後を覆う。
         let inner = div()
-            .rounded(radius)
+            .rounded(self.radius)
             .overflow_hidden()
             .bg(cx.theme().background)
             .child(self.child);
 
+        let frame = frame.child(inner);
+        let frame = if self.shadow {
+            frame.shadow_sm()
+        } else {
+            frame
+        };
+
         frame
-            .child(inner)
-            .shadow_sm()
             .with_animation(
                 self.animation_id,
                 Animation::new(FLOWING_DURATION).repeat(),
                 |this, delta| this.bg(flowing_background(delta)),
             )
             .into_any_element()
+    }
+}
+
+/// ボタンを流光枠で囲むラッパー。
+///
+/// ボタンは角丸の流光枠で囲み、強調しないときは透明な枠だけを確保して
+/// ボタンの大きさを変えない。
+#[derive(IntoElement)]
+pub(crate) struct FlowingLightButton {
+    frame: FlowingLightFrame,
+}
+
+impl FlowingLightButton {
+    /// `id` は包むボタンの識別子。アニメーションの識別子はここから導く。
+    pub(crate) fn new(id: &'static str, highlighted: bool, child: impl IntoElement) -> Self {
+        Self {
+            frame: FlowingLightFrame::with_radius(id, highlighted, px(0.), child),
+        }
+    }
+}
+
+impl RenderOnce for FlowingLightButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut frame = self.frame;
+        if frame.radius == px(0.) {
+            frame.radius = cx.theme().radius;
+        }
+        <FlowingLightFrame as RenderOnce>::render(frame, window, cx)
     }
 }
 

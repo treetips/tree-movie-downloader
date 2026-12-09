@@ -71,6 +71,10 @@ impl QueueModel {
         self.metadata_generations.get(&id).copied().unwrap_or(0)
     }
 
+    pub fn skip_already_downloaded(&mut self, id: u64, path: &str, size: Option<&str>) {
+        self.queue.skip_already_downloaded_with_size(id, path, size);
+    }
+
     pub fn take_item_for_site(&mut self, site: Site, id: u64) -> Option<QueueItem> {
         let item = self.queue.take_item_for_site(site, id)?;
         self.thumbnails.remove(&item.id());

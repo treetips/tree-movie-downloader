@@ -428,6 +428,46 @@ impl Site {
         }
     }
 
+    /// URLから動画IDを直接抽出する。形式が確実なURLだけを対象とし、それ以外はNone。
+    pub fn video_id_from_url(url: &str) -> Option<String> {
+        let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+        let (raw_host, path_and_query) = rest.split_once('/').unwrap_or((rest, ""));
+        let host_part = raw_host.rsplit('@').next().unwrap_or(raw_host);
+        let host = host_part
+            .split(':')
+            .next()
+            .unwrap_or(host_part)
+            .trim_start_matches("www.")
+            .to_lowercase();
+        let path = path_and_query.split(['?', '#']).next().unwrap_or_default();
+        let query = url.split(['?', '#']).nth(1).unwrap_or_default();
+
+        if host == "youtu.be" {
+            let segment = path.split('/').next().unwrap_or_default();
+            return valid_id(segment, 11);
+        }
+        if host == "youtube.com" || host.ends_with(".youtube.com") {
+            if path == "watch" {
+                return query_value(query, "v").and_then(|value| valid_id(value, 11));
+            }
+            for prefix in ["shorts/", "live/", "embed/"] {
+                if let Some(rest_path) = path.strip_prefix(prefix) {
+                    return valid_id(rest_path.split('/').next().unwrap_or_default(), 11);
+                }
+            }
+            return None;
+        }
+        if is_bilibili_url(url) {
+            let path = strip_language_prefix(path);
+            let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            if segments.len() >= 2 && segments[0] == "video" {
+                return valid_id(segments[1], 0);
+            }
+            return None;
+        }
+        None
+    }
+
     pub fn from_url(url: &str) -> Self {
         let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
         let host = rest
@@ -451,6 +491,30 @@ impl Site {
             Self::Other
         }
     }
+}
+
+fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name.eq_ignore_ascii_case(key)).then_some(value)
+    })
+}
+
+fn valid_id(value: &str, exact_len: usize) -> Option<String> {
+    let value = value.trim();
+    if exact_len > 0 && value.len() != exact_len {
+        return None;
+    }
+    if exact_len == 0 && value.is_empty() {
+        return None;
+    }
+    if !value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    Some(value.to_string())
 }
 
 /// キューの1項目の状態。
