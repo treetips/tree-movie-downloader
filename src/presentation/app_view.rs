@@ -17,6 +17,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Textarea, TextareaState},
     link::Link,
+    menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     progress::{Progress, ProgressCircle},
     select::{SearchableVec, Select, SelectEvent, SelectState},
@@ -773,7 +774,7 @@ impl AppView {
         }
     }
 
-    /// 待機中・一時停止の項目をすべて開始する。
+    /// 完了・スキップ以外の項目をすべて開始する。
     fn start_pending(&mut self, cx: &mut Context<Self>) {
         if self.running(cx) || self.is_updating(cx) {
             return;
@@ -1416,6 +1417,66 @@ impl AppView {
                     }
                     clear_model.update(cx, |model, cx| {
                         model.clear();
+                        cx.emit(QueueEvent::Changed);
+                        cx.notify();
+                    });
+                    true
+                })
+        });
+    }
+
+    /// 完了・スキップの項目だけをまとめて削除する確認ダイアログ。
+    fn open_remove_completed_and_skipped_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.running(cx) || self.is_updating(cx) {
+            return;
+        }
+        let count = self
+            .queue
+            .read(cx)
+            .items()
+            .iter()
+            .filter(|item| item.status().is_completed_or_skipped())
+            .count();
+        if count == 0 {
+            return;
+        }
+        let model = self.queue.clone();
+        let app_view = cx.entity();
+
+        window.open_alert_dialog(cx, move |alert, _, dialog_cx| {
+            let clear_model = model.clone();
+            let confirm_view = app_view.clone();
+
+            alert
+                .icon(
+                    Icon::new(IconName::Eraser)
+                        .small()
+                        .text_color(dialog_cx.theme().danger),
+                )
+                .title(t("完了・スキップのキューを削除しますか？"))
+                .description(tf!(
+                    "完了・スキップした{}件の項目がキューから削除されます。ダウンロード済みのファイルは削除されません。",
+                    count
+                ))
+                .show_cancel(true)
+                .centered()
+                .ok_text(t("削除する"))
+                .cancel_text(t("やめる"))
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    if confirm_view.read(cx).running(cx) {
+                        window.push_notification(
+                            Notification::warning(t("実行中はキューを削除できません")),
+                            cx,
+                        );
+                        return false;
+                    }
+                    clear_model.update(cx, |model, cx| {
+                        model.clear_completed_and_skipped();
                         cx.emit(QueueEvent::Changed);
                         cx.notify();
                     });
@@ -2297,20 +2358,28 @@ impl AppView {
         AppViewModel::can_add_urls(running)
     }
 
-    fn can_clear_queue(running: bool, empty: bool, updating: bool) -> bool {
-        AppViewModel::can_clear_queue(running, empty, updating)
+    fn can_delete_all_queue(running: bool, empty: bool, updating: bool) -> bool {
+        AppViewModel::can_delete_all_queue(running, empty, updating)
     }
 
-    fn can_start_queue(running: bool, has_pending: bool) -> bool {
-        AppViewModel::can_start_queue(running, has_pending)
+    fn can_remove_completed_and_skipped(running: bool, has_target: bool, updating: bool) -> bool {
+        AppViewModel::can_remove_completed_and_skipped(running, has_target, updating)
+    }
+
+    fn can_copy_incomplete_urls(has_target: bool, updating: bool) -> bool {
+        AppViewModel::can_copy_incomplete_urls(has_target, updating)
+    }
+
+    fn can_start_queue(running: bool, has_startable: bool) -> bool {
+        AppViewModel::can_start_queue(running, has_startable)
     }
 
     fn add_button_highlighted(empty: bool, running: bool) -> bool {
         AppViewModel::add_button_highlighted(empty, running)
     }
 
-    fn start_button_highlighted(running: bool, has_pending: bool, updating: bool) -> bool {
-        AppViewModel::start_button_highlighted(running, has_pending, updating)
+    fn start_button_highlighted(running: bool, has_startable: bool, updating: bool) -> bool {
+        AppViewModel::start_button_highlighted(running, has_startable, updating)
     }
 
     fn render_toolbar(&self, empty: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2318,13 +2387,22 @@ impl AppView {
         let updating = self.is_updating(cx);
         let paused = self.paused_count(cx);
         let interrupted = paused > 0;
-        let can_clear = Self::can_clear_queue(running, empty, updating);
-        let has_pending = self.queue.read(cx).has_pending();
-        let can_start = Self::can_start_queue(running, has_pending) && !updating;
-        let start_highlighted = Self::start_button_highlighted(running, has_pending, updating);
+        let can_delete_all = Self::can_delete_all_queue(running, empty, updating);
+        let can_remove_completed = Self::can_remove_completed_and_skipped(
+            running,
+            self.queue.read(cx).has_completed_or_skipped(),
+            updating,
+        );
+        let can_copy_incomplete =
+            Self::can_copy_incomplete_urls(self.queue.read(cx).has_incomplete(), updating);
+        let can_open_bulk = can_delete_all || can_remove_completed || can_copy_incomplete;
+        let bulk_queue = self.queue.clone();
+        let bulk_view = cx.entity();
+        let has_startable = self.queue.read(cx).has_startable();
+        let can_start = Self::can_start_queue(running, has_startable) && !updating;
+        let start_highlighted = Self::start_button_highlighted(running, has_startable, updating);
         let can_suspend = !updating && running;
         let can_cancel = !updating && interrupted;
-        let clear_color = cx.theme().yellow;
 
         h_flex()
             .h_12()
@@ -2367,17 +2445,58 @@ impl AppView {
                     ),
             )
             .child(
-                Button::new("clear-queue")
-                    .icon(IconName::ListX)
-                    .label(t("キューを空にする"))
-                    .tooltip(
-                        t("キューの状態に関わらず全削除します。\n中断した場合は一時ファイルが残る場合があります。"),
-                    )
-                    .disabled(!can_clear)
-                    .when(can_clear, |this| this.text_color(clear_color))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_clear_queue_dialog(window, cx)),
-                    ),
+                Button::new("bulk-actions")
+                    .icon(IconName::ChevronDown)
+                    .label(t("一括操作"))
+                    .tooltip(t("キューをまとめて操作します。"))
+                    .disabled(!can_open_bulk)
+                    .dropdown_menu(move |menu, _, _| {
+                        let all_view = bulk_view.clone();
+                        let remove_view = bulk_view.clone();
+                        let copy_queue = bulk_queue.clone();
+                        menu.item(
+                            PopupMenuItem::new(t("キューを全削除する"))
+                                .icon(IconName::ListX)
+                                .disabled(!can_delete_all)
+                                .on_click(move |_, window, cx| {
+                                    all_view.update(cx, |this, cx| {
+                                        this.open_clear_queue_dialog(window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(t("完了・スキップのキューを削除"))
+                                .icon(IconName::Eraser)
+                                .disabled(!can_remove_completed)
+                                .on_click(move |_, window, cx| {
+                                    remove_view.update(cx, |this, cx| {
+                                        this.open_remove_completed_and_skipped_dialog(window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(t("未完了のキューのURLをコピー"))
+                                .icon(IconName::Copy)
+                                .disabled(!can_copy_incomplete)
+                                .on_click(move |_, window, cx| {
+                                    let urls = copy_queue.read(cx).incomplete_urls();
+                                    if urls.is_empty() {
+                                        return;
+                                    }
+                                    let count = urls.len();
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        urls.join("\n"),
+                                    ));
+                                    window.push_notification(
+                                        Notification::success(tf!(
+                                            "{}件のURLをクリップボードにコピーしました",
+                                            count
+                                        )),
+                                        cx,
+                                    );
+                                }),
+                        )
+                    }),
             )
     }
 
@@ -2389,7 +2508,7 @@ impl AppView {
         let mut button = Button::new("start-queue")
             .icon(IconName::Play)
             .label(t("開始する"))
-            .tooltip(t("待機中・一時停止のキューを開始します。"))
+            .tooltip(t("完了・スキップ以外のキューを開始します。"))
             .disabled(!can_start);
 
         // 流光で強調するときはプライマリの濃い塗りをやめ、淡い青の塗りにする。

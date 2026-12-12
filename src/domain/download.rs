@@ -529,6 +529,24 @@ pub enum ItemStatus {
 }
 
 impl ItemStatus {
+    /// 開始できる状態か（待機中・一時停止・失敗）。開始前に失敗は待機中へ戻す。
+    pub fn is_startable(self) -> bool {
+        matches!(self, Self::Queued | Self::Paused | Self::Failed)
+    }
+
+    /// 未完了の状態か（待機中・一時停止・取得中・失敗）。
+    pub fn is_incomplete(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Paused | Self::Downloading | Self::Failed
+        )
+    }
+
+    /// 完了・スキップの状態か。
+    pub fn is_completed_or_skipped(self) -> bool {
+        matches!(self, Self::Completed | Self::Skipped)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Queued => "待機中",

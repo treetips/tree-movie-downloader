@@ -63,14 +63,6 @@ impl FlowingLightFrame {
         }
     }
 
-    /// 強調しないときも枠の厚みを確保せず、通常の描画にする。
-    pub(crate) fn flat(self) -> Self {
-        Self {
-            border_width: px(0.),
-            ..self
-        }
-    }
-
     /// 枠の外側に影を付けない。
     pub(crate) fn without_shadow(self) -> Self {
         Self {

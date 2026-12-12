@@ -41,12 +41,28 @@ impl AppViewModel {
         !running
     }
 
-    pub fn can_clear_queue(running: bool, empty: bool, updating: bool) -> bool {
+    /// 一括操作の「キューを全削除する」が実行できるか。
+    pub fn can_delete_all_queue(running: bool, empty: bool, updating: bool) -> bool {
         !running && !empty && !updating
     }
 
-    pub fn can_start_queue(running: bool, has_pending: bool) -> bool {
-        !running && has_pending
+    /// 一括操作の「完了・スキップのキューを削除」が実行できるか。
+    pub fn can_remove_completed_and_skipped(
+        running: bool,
+        has_target: bool,
+        updating: bool,
+    ) -> bool {
+        !running && has_target && !updating
+    }
+
+    /// 一括操作の「未完了のキューのURLをコピー」が実行できるか。
+    /// 実行中でも読み取りだけなので可能。更新処理中はできない。
+    pub fn can_copy_incomplete_urls(has_target: bool, updating: bool) -> bool {
+        has_target && !updating
+    }
+
+    pub fn can_start_queue(running: bool, has_startable: bool) -> bool {
+        !running && has_startable
     }
 
     /// キューがない間だけ URL 追加ボタンを流光で強調する。
@@ -55,8 +71,8 @@ impl AppViewModel {
     }
 
     /// 開始できる項目がある間だけ開始ボタンを流光で強調する。
-    pub fn start_button_highlighted(running: bool, has_pending: bool, updating: bool) -> bool {
-        Self::can_start_queue(running, has_pending) && !updating
+    pub fn start_button_highlighted(running: bool, has_startable: bool, updating: bool) -> bool {
+        Self::can_start_queue(running, has_startable) && !updating
     }
 }
 
@@ -69,11 +85,28 @@ mod tests {
         assert!(AppViewModel::can_add_urls(false));
         assert!(!AppViewModel::can_add_urls(true));
 
-        assert!(AppViewModel::can_clear_queue(false, false, false));
-        assert!(!AppViewModel::can_clear_queue(false, true, false));
-        assert!(!AppViewModel::can_clear_queue(false, false, true));
-        assert!(!AppViewModel::can_clear_queue(true, false, false));
-        assert!(!AppViewModel::can_clear_queue(true, true, true));
+        assert!(AppViewModel::can_delete_all_queue(false, false, false));
+        assert!(!AppViewModel::can_delete_all_queue(false, true, false));
+        assert!(!AppViewModel::can_delete_all_queue(false, false, true));
+        assert!(!AppViewModel::can_delete_all_queue(true, false, false));
+        assert!(!AppViewModel::can_delete_all_queue(true, true, true));
+
+        assert!(AppViewModel::can_remove_completed_and_skipped(
+            false, true, false
+        ));
+        assert!(!AppViewModel::can_remove_completed_and_skipped(
+            false, false, false
+        ));
+        assert!(!AppViewModel::can_remove_completed_and_skipped(
+            false, true, true
+        ));
+        assert!(!AppViewModel::can_remove_completed_and_skipped(
+            true, true, false
+        ));
+
+        assert!(AppViewModel::can_copy_incomplete_urls(true, false));
+        assert!(!AppViewModel::can_copy_incomplete_urls(false, false));
+        assert!(!AppViewModel::can_copy_incomplete_urls(true, true));
 
         assert!(AppViewModel::can_start_queue(false, true));
         assert!(!AppViewModel::can_start_queue(true, true));

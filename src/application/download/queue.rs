@@ -906,11 +906,21 @@ impl Queue {
             .count()
     }
 
-    /// 開始待ち（待機中・一時停止）の項目があるか。
-    pub fn has_pending(&self) -> bool {
+    /// 開始できる項目（待機中・一時停止・失敗）があるか。完了・スキップは対象外。
+    pub fn has_startable(&self) -> bool {
+        self.items.iter().any(|item| item.status.is_startable())
+    }
+
+    /// 完了・スキップの項目があるか。
+    pub fn has_completed_or_skipped(&self) -> bool {
         self.items
             .iter()
-            .any(|item| matches!(item.status, ItemStatus::Queued | ItemStatus::Paused))
+            .any(|item| item.status.is_completed_or_skipped())
+    }
+
+    /// 未完了（待機中・一時停止・取得中・失敗）の項目があるか。
+    pub fn has_incomplete(&self) -> bool {
+        self.items.iter().any(|item| item.status.is_incomplete())
     }
 
     /// キュー内のすべての項目が終了状態（完了・失敗・スキップ）か。
@@ -1555,6 +1565,38 @@ impl Queue {
         if count > 0 {
             self.push_log(LogLevel::Info, tf!("キューを空にしました（{}件）", count));
         }
+    }
+
+    /// 未完了（待機中・一時停止・取得中・失敗）の項目のURLを、キュー順に返す。
+    pub fn incomplete_urls(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|item| item.status.is_incomplete())
+            .map(|item| item.url.to_string())
+            .collect()
+    }
+
+    /// 完了・スキップの項目だけを削除する。戻り値は削除した項目のID。
+    pub fn clear_completed_and_skipped(&mut self) -> Vec<u64> {
+        let removed_ids: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|item| item.status.is_completed_or_skipped())
+            .map(|item| item.id)
+            .collect();
+        if removed_ids.is_empty() {
+            return removed_ids;
+        }
+        self.items
+            .retain(|item| !item.status.is_completed_or_skipped());
+        self.push_log(
+            LogLevel::Info,
+            tf!(
+                "完了・スキップのキューを削除しました（{}件）",
+                removed_ids.len()
+            ),
+        );
+        removed_ids
     }
 }
 
@@ -2467,7 +2509,7 @@ mod tests {
     #[test]
     fn pending_items_are_reported() {
         let mut model = Queue::new(default_downloads_dir());
-        assert!(!model.has_pending());
+        assert!(!model.has_startable());
 
         model.add_urls_with(
             "https://example.com/a",
@@ -2482,7 +2524,59 @@ mod tests {
             &default_downloads_dir(),
         );
 
-        assert!(model.has_pending());
+        assert!(model.has_startable());
+
+        model.items[0].status = ItemStatus::Completed;
+        assert!(!model.has_startable());
+        model.items[0].status = ItemStatus::Skipped;
+        assert!(!model.has_startable());
+        model.items[0].status = ItemStatus::Failed;
+        assert!(model.has_startable());
+    }
+
+    #[test]
+    fn clear_completed_and_skipped_keeps_incomplete_items() {
+        let mut model = Queue::new(default_downloads_dir());
+        model.add_urls_with(
+            "https://example.com/a\nhttps://example.com/b\nhttps://example.com/c\nhttps://example.com/d\nhttps://example.com/e",
+            DEFAULT_QUALITY,
+            DEFAULT_AUDIO,
+            DEFAULT_CONTAINER,
+            DEFAULT_VIDEO_CODEC,
+            DEFAULT_VIDEO_CODEC_PRIORITY,
+            DEFAULT_AUDIO_CONTAINER,
+            DEFAULT_AUDIO_CODEC,
+            DEFAULT_AUDIO_CODEC_PRIORITY,
+            &default_downloads_dir(),
+        );
+        model.items[0].status = ItemStatus::Completed;
+        model.items[1].status = ItemStatus::Skipped;
+        model.items[2].status = ItemStatus::Failed;
+        model.items[3].status = ItemStatus::Paused;
+        // items[4] は待機中のまま。
+
+        assert!(model.has_completed_or_skipped());
+        assert!(model.has_incomplete());
+        assert_eq!(
+            model.incomplete_urls(),
+            vec![
+                "https://example.com/c",
+                "https://example.com/d",
+                "https://example.com/e",
+            ]
+        );
+
+        let removed_ids = model.clear_completed_and_skipped();
+        assert_eq!(removed_ids.len(), 2);
+        assert!(
+            model
+                .items()
+                .iter()
+                .all(|item| !removed_ids.contains(&item.id()))
+        );
+        assert!(!model.has_completed_or_skipped());
+        assert_eq!(model.items().len(), 3);
+        assert!(model.clear_completed_and_skipped().is_empty());
     }
 
     #[test]
