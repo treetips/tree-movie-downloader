@@ -23,6 +23,12 @@ pub fn default_wallpaper_folder() -> PathBuf {
     home_dir().join("Pictures")
 }
 
+/// 種別ごとの既定サウンドフォルダ。OSのミュージックフォルダ配下を使う。
+/// 成功時は ~/Music/success、失敗時は ~/Music/error。
+pub fn default_sound_folder(kind: &str) -> PathBuf {
+    home_dir().join("Music").join(kind)
+}
+
 /// ユーザーが編集する設定・サウンド・背景画像のディレクトリ。
 /// `~/.config/tree-movie-downloader`。
 pub fn config_dir() -> PathBuf {
@@ -314,7 +320,10 @@ fn save_to(path: &Path, settings: &AppSettings) -> std::io::Result<()> {
 const SOUND_EXTENSIONS: [&str; 8] = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "aiff", "caf"];
 
 /// 同梱サウンドとユーザーサウンドを、指定した種別について列挙する。
-pub fn scan_sounds(kind: &str) -> Vec<SoundOption> {
+/// 同梱サウンド（サンプル）を先に、その後に指定フォルダのユーザーサウンドを並べる。
+/// フォルダが空欄の場合はOS標準のミュージックフォルダを使う。
+/// 指定フォルダにサウンドが無い場合も、同梱サンプルが先頭に残るためフォールバックとして使える。
+pub fn scan_sounds(kind: &str, folder: Option<&str>) -> Vec<SoundOption> {
     let mut options = Vec::new();
 
     let bundled = assets_dir().join("sounds").join(kind);
@@ -327,14 +336,23 @@ pub fn scan_sounds(kind: &str) -> Vec<SoundOption> {
         });
     }
 
-    let user = config_dir().join("sounds").join(kind);
-    for path in files_with_extensions(&user, &SOUND_EXTENSIONS) {
-        let name = file_name(&path);
-        options.push(SoundOption {
-            label: name.clone(),
-            id: format!("user:{}", path.display()),
-            path,
-        });
+    // フォルダ未指定時は既定フォルダに加え、旧設定ディレクトリ配下も互換として探索する。
+    let user_dirs: Vec<PathBuf> = match folder.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => vec![crate::infrastructure::file_actions::expand_path(text)],
+        None => vec![
+            default_sound_folder(kind),
+            config_dir().join("sounds").join(kind),
+        ],
+    };
+    for user in &user_dirs {
+        for path in files_with_extensions(user, &SOUND_EXTENSIONS) {
+            let name = file_name(&path);
+            options.push(SoundOption {
+                label: name.clone(),
+                id: format!("user:{}", path.display()),
+                path,
+            });
+        }
     }
 
     options
@@ -413,8 +431,8 @@ impl FileAppResources {
 }
 
 impl AppResources for FileAppResources {
-    fn scan_sounds(&self, kind: &str) -> Vec<SoundOption> {
-        scan_sounds(kind)
+    fn scan_sounds(&self, kind: &str, folder: Option<&str>) -> Vec<SoundOption> {
+        scan_sounds(kind, folder)
     }
 
     fn scan_wallpapers(&self, folder: Option<&str>) -> Vec<WallpaperOption> {
@@ -447,6 +465,8 @@ mod tests {
             play_sound: true,
             wallpaper_opacity: 0.25,
             wallpaper_folder: Some("/tmp/wallpapers".into()),
+            success_sound_folder: Some("/tmp/success-sounds".into()),
+            error_sound_folder: Some("/tmp/error-sounds".into()),
             destinations: vec!["/tmp/saved".into()],
             cookies_from_browser: CookieBrowser::Chrome,
             window_size: Some(WindowSize {
@@ -464,6 +484,14 @@ mod tests {
         assert!(loaded.play_sound);
         assert_eq!(loaded.wallpaper_opacity, 0.25);
         assert_eq!(loaded.wallpaper_folder.as_deref(), Some("/tmp/wallpapers"));
+        assert_eq!(
+            loaded.success_sound_folder.as_deref(),
+            Some("/tmp/success-sounds")
+        );
+        assert_eq!(
+            loaded.error_sound_folder.as_deref(),
+            Some("/tmp/error-sounds")
+        );
         assert_eq!(loaded.destinations, vec!["/tmp/saved"]);
         assert_eq!(loaded.cookies_from_browser, CookieBrowser::Chrome);
         assert_eq!(
@@ -650,6 +678,44 @@ mod tests {
                 .iter()
                 .all(|option| option.id != format!("user:{}", file.display())),
             "default folder scan does not include the selected folder"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_sounds_reads_the_selected_folder_and_keeps_samples_first() {
+        let dir = std::env::temp_dir().join(format!("tmd-sound-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create sound folder");
+        let file = dir.join("my-sound.mp3");
+        std::fs::write(&file, b"sound").expect("write sound file");
+
+        let options = scan_sounds("success", Some(dir.to_str().expect("utf8 path")));
+
+        assert!(
+            options
+                .iter()
+                .any(|option| option.id == format!("user:{}", file.display())),
+            "selected folder sound is listed: {options:?}"
+        );
+        assert!(
+            options
+                .first()
+                .is_some_and(|option| option.id.starts_with("bundled:")),
+            "bundled sample sounds come first as fallback: {options:?}"
+        );
+        assert!(
+            scan_sounds("success", None)
+                .iter()
+                .all(|option| option.id != format!("user:{}", file.display())),
+            "default folder scan does not include the selected folder"
+        );
+        assert_eq!(
+            default_sound_folder("success"),
+            home_dir().join("Music").join("success")
+        );
+        assert_eq!(
+            default_sound_folder("error"),
+            home_dir().join("Music").join("error")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -50,7 +50,7 @@ pub trait SettingsStore: Send + Sync {
 }
 
 pub trait AppResources: Send + Sync {
-    fn scan_sounds(&self, kind: &str) -> Vec<SoundOption>;
+    fn scan_sounds(&self, kind: &str, folder: Option<&str>) -> Vec<SoundOption>;
 
     fn scan_wallpapers(&self, folder: Option<&str>) -> Vec<WallpaperOption>;
 

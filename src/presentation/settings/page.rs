@@ -84,13 +84,19 @@ pub(crate) struct SettingsPageData {
 pub(crate) fn load_settings_data(services: &AppServices) -> SettingsPageData {
     let settings = services.settings.load();
     let wallpaper_folder = settings.wallpaper_folder.clone();
+    let success_sound_folder = settings.success_sound_folder.clone();
+    let error_sound_folder = settings.error_sound_folder.clone();
     SettingsPageData {
         wallpapers: services
             .resources
             .scan_wallpapers(wallpaper_folder.as_deref()),
         settings,
-        success_sounds: services.resources.scan_sounds("success"),
-        error_sounds: services.resources.scan_sounds("error"),
+        success_sounds: services
+            .resources
+            .scan_sounds("success", success_sound_folder.as_deref()),
+        error_sounds: services
+            .resources
+            .scan_sounds("error", error_sound_folder.as_deref()),
     }
 }
 
@@ -172,6 +178,8 @@ pub struct SettingsPage {
     language_select: Entity<SelectState<Vec<SharedString>>>,
     wallpaper_select: Entity<SelectState<Vec<SharedString>>>,
     wallpaper_folder_input: Entity<InputState>,
+    success_sound_folder_input: Entity<InputState>,
+    error_sound_folder_input: Entity<InputState>,
     interval_select: Entity<SelectState<Vec<SharedString>>>,
     cookie_select: Entity<SelectState<Vec<SharedString>>>,
 
@@ -306,6 +314,16 @@ impl SettingsPage {
                     }))
                     .placeholder(t("空欄時はOSの写真フォルダ"))
             });
+        let success_sound_folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(settings.success_sound_folder.clone().unwrap_or_default())
+                .placeholder(t("空欄時はOSのミュージックフォルダ"))
+        });
+        let error_sound_folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(settings.error_sound_folder.clone().unwrap_or_default())
+                .placeholder(t("空欄時はOSのミュージックフォルダ"))
+        });
         let initial_wallpaper = settings
             .wallpaper
             .as_deref()
@@ -479,6 +497,26 @@ impl SettingsPage {
                 }
             },
         );
+        let success_sound_folder_subscription = cx.subscribe_in(
+            &success_sound_folder_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let text = input.read(cx).value().to_string();
+                    this.apply_sound_folder(true, &text, window, cx);
+                }
+            },
+        );
+        let error_sound_folder_subscription = cx.subscribe_in(
+            &error_sound_folder_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let text = input.read(cx).value().to_string();
+                    this.apply_sound_folder(false, &text, window, cx);
+                }
+            },
+        );
         let interval_subscription = cx.subscribe_in(
             &interval_select,
             window,
@@ -610,6 +648,8 @@ impl SettingsPage {
             language_select,
             wallpaper_select,
             wallpaper_folder_input,
+            success_sound_folder_input,
+            error_sound_folder_input,
             interval_select,
             cookie_select,
             opacity_slider,
@@ -630,6 +670,8 @@ impl SettingsPage {
                 language_subscription,
                 wallpaper_subscription,
                 wallpaper_folder_subscription,
+                success_sound_folder_subscription,
+                error_sound_folder_subscription,
                 interval_subscription,
                 cookie_subscription,
                 slider_subscription,
@@ -703,6 +745,109 @@ impl SettingsPage {
             )),
             cx,
         );
+        cx.notify();
+    }
+
+    /// OSのフォルダ選択ダイアログを開き、選ばれたサウンドフォルダを適用する。
+    fn choose_sound_folder(&mut self, success: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = if success {
+            t("成功時のサウンドフォルダを選択")
+        } else {
+            t("失敗時のサウンドフォルダを選択")
+        };
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let view = cx.entity().downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = path.display().to_string();
+            let _ = view.update_in(cx, |this, window, cx| {
+                if success {
+                    this.success_sound_folder_input.update(cx, |input, cx| {
+                        input.set_value(text.clone(), window, cx);
+                    });
+                } else {
+                    this.error_sound_folder_input.update(cx, |input, cx| {
+                        input.set_value(text.clone(), window, cx);
+                    });
+                }
+                this.apply_sound_folder(success, &text, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// サウンドフォルダを設定して一覧を再読み込みする。空欄は既定フォルダを意味する。
+    fn apply_sound_folder(
+        &mut self,
+        success: bool,
+        folder_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = match folder_text.trim() {
+            "" => None,
+            text => Some(text.to_string()),
+        };
+        if let Some(folder) = &folder {
+            let expanded = expand_home_folder(folder);
+            if !expanded.is_dir() {
+                let message = if success {
+                    tf!("成功時のサウンドフォルダが見つかりません: {}", folder)
+                } else {
+                    tf!("失敗時のサウンドフォルダが見つかりません: {}", folder)
+                };
+                window.push_notification(Notification::warning(message), cx);
+                return;
+            }
+        }
+        let (changed, count) = if success {
+            if self.settings.success_sound_folder != folder {
+                self.settings.success_sound_folder = folder.clone();
+                self.save(window, cx);
+            }
+            self.success_sounds = self.resources.scan_sounds("success", folder.as_deref());
+            let changed = reconcile_sound_selection(
+                &self.success_sounds,
+                &mut self.settings.success_sound,
+                &self.success_select,
+                window,
+                cx,
+            );
+            (changed, self.success_sounds.len())
+        } else {
+            if self.settings.error_sound_folder != folder {
+                self.settings.error_sound_folder = folder.clone();
+                self.save(window, cx);
+            }
+            self.error_sounds = self.resources.scan_sounds("error", folder.as_deref());
+            let changed = reconcile_sound_selection(
+                &self.error_sounds,
+                &mut self.settings.error_sound,
+                &self.error_select,
+                window,
+                cx,
+            );
+            (changed, self.error_sounds.len())
+        };
+        if changed {
+            self.save(window, cx);
+        }
+        let message = if success {
+            tf!("成功時のサウンド一覧を更新しました（{}件）", count)
+        } else {
+            tf!("失敗時のサウンド一覧を更新しました（{}件）", count)
+        };
+        window.push_notification(Notification::success(message), cx);
         cx.notify();
     }
 
@@ -1441,6 +1586,59 @@ impl SettingsPage {
                                                     )),
                                             )
                                             .child(setting_row(
+                                                t("成功時のサウンドフォルダ"),
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
+                                                        div().flex_1().min_w_0().child(
+                                                            Input::new(&self.success_sound_folder_input)
+                                                                .aria_label(t("成功時のサウンドフォルダ"))
+                                                                .disabled(!sound_enabled)
+                                                                .w_full(),
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        Button::new("choose-success-sound-folder")
+                                                            .small()
+                                                            .ghost()
+                                                            .icon(IconName::FolderOpen)
+                                                            .label(t("選択"))
+                                                            .disabled(!sound_enabled)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.choose_sound_folder(true, window, cx);
+                                                                },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("refresh-success-sounds")
+                                                            .small()
+                                                            .ghost()
+                                                            .icon(IconName::RefreshCw)
+                                                            .label(t("反映"))
+                                                            .tooltip(t(
+                                                                "フォルダを再読み込みして成功時のサウンド一覧を更新",
+                                                            ))
+                                                            .disabled(!sound_enabled)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    let text = this
+                                                                        .success_sound_folder_input
+                                                                        .read(cx)
+                                                                        .value()
+                                                                        .to_string();
+                                                                    this.apply_sound_folder(true, &text, window, cx);
+                                                                }),
+                                                            ),
+                                                    ),
+                                                Some(info_popover(
+                                                    "success-sound-folder-info",
+                                                    t("成功時のサウンドを置くフォルダを選べます。空欄時はOSのミュージックフォルダ配下のsuccessフォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は MP3・WAV・FLAC・M4A・AAC・OGG・AIFF・CAF です。サウンドファイルが無い場合はサンプルサウンドが使われます。"),
+                                                )),
+                                            ))
+                                            .child(setting_row(
                                                 t("成功時のサウンド"),
                                                 h_flex()
                                                     .w_full()
@@ -1495,7 +1693,60 @@ impl SettingsPage {
                                                     ),
                                                 Some(info_popover(
                                                     "success-sound-info",
-                                                    t(".config/tree-movie-downloader/sounds/success 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。"),
+                                                    t("「成功時のサウンドフォルダ」で選んだフォルダ内のサウンドが表示されます。サウンドファイルが無い場合はサンプルサウンドが使われます。"),
+                                                )),
+                                            ))
+                                            .child(setting_row(
+                                                t("失敗時のサウンドフォルダ"),
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
+                                                        div().flex_1().min_w_0().child(
+                                                            Input::new(&self.error_sound_folder_input)
+                                                                .aria_label(t("失敗時のサウンドフォルダ"))
+                                                                .disabled(!sound_enabled)
+                                                                .w_full(),
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        Button::new("choose-error-sound-folder")
+                                                            .small()
+                                                            .ghost()
+                                                            .icon(IconName::FolderOpen)
+                                                            .label(t("選択"))
+                                                            .disabled(!sound_enabled)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.choose_sound_folder(false, window, cx);
+                                                                },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("refresh-error-sounds")
+                                                            .small()
+                                                            .ghost()
+                                                            .icon(IconName::RefreshCw)
+                                                            .label(t("反映"))
+                                                            .tooltip(t(
+                                                                "フォルダを再読み込みして失敗時のサウンド一覧を更新",
+                                                            ))
+                                                            .disabled(!sound_enabled)
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    let text = this
+                                                                        .error_sound_folder_input
+                                                                        .read(cx)
+                                                                        .value()
+                                                                        .to_string();
+                                                                    this.apply_sound_folder(false, &text, window, cx);
+                                                                }),
+                                                            ),
+                                                    ),
+                                                Some(info_popover(
+                                                    "error-sound-folder-info",
+                                                    t("失敗時のサウンドを置くフォルダを選べます。空欄時はOSのミュージックフォルダ配下のerrorフォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は MP3・WAV・FLAC・M4A・AAC・OGG・AIFF・CAF です。サウンドファイルが無い場合はサンプルサウンドが使われます。"),
                                                 )),
                                             ))
                                             .child(setting_row(
@@ -1553,7 +1804,7 @@ impl SettingsPage {
                                                     ),
                                                 Some(info_popover(
                                                     "error-sound-info",
-                                                    t(".config/tree-movie-downloader/sounds/error 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。"),
+                                                    t("「失敗時のサウンドフォルダ」で選んだフォルダ内のサウンドが表示されます。サウンドファイルが無い場合はサンプルサウンドが使われます。"),
                                                 )),
                                             )),
                                     )
@@ -2734,6 +2985,35 @@ pub(crate) fn apply_theme(settings: &AppSettings, window: &mut Window, cx: &mut 
 fn default_background(mode: ThemeMode) -> Hsla {
     parse_hex(if mode.is_dark() { "#1E1E1E" } else { "#FFFFFF" })
         .expect("default background is a valid hex color")
+}
+
+/// 再読み込み後のサウンド一覧に現在の選択が無い場合、先頭のサンプルサウンドへ戻す。
+fn reconcile_sound_selection(
+    options: &[SoundOption],
+    selected: &mut Option<String>,
+    select: &Entity<SelectState<Vec<SharedString>>>,
+    window: &mut Window,
+    cx: &mut Context<SettingsPage>,
+) -> bool {
+    let valid = selected
+        .as_deref()
+        .is_some_and(|id| options.iter().any(|option| option.id == id));
+    let mut changed = false;
+    if !valid {
+        let fallback = options.first().map(|option| option.id.clone());
+        changed = *selected != fallback;
+        *selected = fallback;
+    }
+    let labels: Vec<SharedString> = options
+        .iter()
+        .map(|sound| SharedString::from(sound.label.clone()))
+        .collect();
+    SettingsPage::replace_select_items(select, labels, window, cx);
+    let index = selected_sound_index(selected.as_deref(), options);
+    select.update(cx, |state, cx| {
+        state.set_selected_index(index.map(IndexPath::new), window, cx);
+    });
+    changed
 }
 
 fn selected_sound_index(selected: Option<&str>, options: &[SoundOption]) -> Option<usize> {

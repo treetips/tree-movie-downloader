@@ -80,7 +80,7 @@ Composition Root
 
 - 音声ファイルは同梱します。
 - 同梱音声: `assets/sounds/success`（成功）／`assets/sounds/error`（失敗）
-- ユーザー音声: `~/.config/tree-movie-downloader/sounds/success`（成功）／`~/.config/tree-movie-downloader/sounds/error`（失敗）。無い場合があります。
+- ユーザー音声: 設定画面の `成功時のサウンドフォルダ` ／ `失敗時のサウンドフォルダ` で指定したフォルダ配下。未指定（空欄）時はOS標準のミュージックフォルダ配下の `success` ／ `error` フォルダを使い、旧設定ディレクトリ配下のサウンドも互換として探索する。フォルダに音声ファイルが無い場合や選択中のファイルが見つからない場合は、同梱のサンプル音声を再生する。
 
 ## 通知
 
