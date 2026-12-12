@@ -1439,7 +1439,7 @@ impl AppView {
             .read(cx)
             .items()
             .iter()
-            .filter(|item| matches!(item.status(), ItemStatus::Completed | ItemStatus::Skipped))
+            .filter(|item| item.status().is_completed_or_skipped())
             .count();
         if count == 0 {
             return;

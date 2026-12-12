@@ -908,32 +908,19 @@ impl Queue {
 
     /// 開始できる項目（待機中・一時停止・失敗）があるか。完了・スキップは対象外。
     pub fn has_startable(&self) -> bool {
-        self.items.iter().any(|item| {
-            matches!(
-                item.status,
-                ItemStatus::Queued | ItemStatus::Paused | ItemStatus::Failed
-            )
-        })
+        self.items.iter().any(|item| item.status.is_startable())
     }
 
     /// 完了・スキップの項目があるか。
     pub fn has_completed_or_skipped(&self) -> bool {
         self.items
             .iter()
-            .any(|item| matches!(item.status, ItemStatus::Completed | ItemStatus::Skipped))
+            .any(|item| item.status.is_completed_or_skipped())
     }
 
     /// 未完了（待機中・一時停止・取得中・失敗）の項目があるか。
     pub fn has_incomplete(&self) -> bool {
-        self.items.iter().any(|item| {
-            matches!(
-                item.status,
-                ItemStatus::Queued
-                    | ItemStatus::Paused
-                    | ItemStatus::Downloading
-                    | ItemStatus::Failed
-            )
-        })
+        self.items.iter().any(|item| item.status.is_incomplete())
     }
 
     /// キュー内のすべての項目が終了状態（完了・失敗・スキップ）か。
@@ -1584,32 +1571,32 @@ impl Queue {
     pub fn incomplete_urls(&self) -> Vec<String> {
         self.items
             .iter()
-            .filter(|item| {
-                matches!(
-                    item.status,
-                    ItemStatus::Queued
-                        | ItemStatus::Paused
-                        | ItemStatus::Downloading
-                        | ItemStatus::Failed
-                )
-            })
+            .filter(|item| item.status.is_incomplete())
             .map(|item| item.url.to_string())
             .collect()
     }
 
-    /// 完了・スキップの項目だけを削除する。戻り値は削除した件数。
-    pub fn clear_completed_and_skipped(&mut self) -> usize {
-        let before = self.items.len();
-        self.items
-            .retain(|item| !matches!(item.status, ItemStatus::Completed | ItemStatus::Skipped));
-        let removed = before - self.items.len();
-        if removed > 0 {
-            self.push_log(
-                LogLevel::Info,
-                tf!("完了・スキップのキューを削除しました（{}件）", removed),
-            );
+    /// 完了・スキップの項目だけを削除する。戻り値は削除した項目のID。
+    pub fn clear_completed_and_skipped(&mut self) -> Vec<u64> {
+        let removed_ids: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|item| item.status.is_completed_or_skipped())
+            .map(|item| item.id)
+            .collect();
+        if removed_ids.is_empty() {
+            return removed_ids;
         }
-        removed
+        self.items
+            .retain(|item| !item.status.is_completed_or_skipped());
+        self.push_log(
+            LogLevel::Info,
+            tf!(
+                "完了・スキップのキューを削除しました（{}件）",
+                removed_ids.len()
+            ),
+        );
+        removed_ids
     }
 }
 
@@ -2579,10 +2566,17 @@ mod tests {
             ]
         );
 
-        assert_eq!(model.clear_completed_and_skipped(), 2);
+        let removed_ids = model.clear_completed_and_skipped();
+        assert_eq!(removed_ids.len(), 2);
+        assert!(
+            model
+                .items()
+                .iter()
+                .all(|item| !removed_ids.contains(&item.id()))
+        );
         assert!(!model.has_completed_or_skipped());
         assert_eq!(model.items().len(), 3);
-        assert_eq!(model.clear_completed_and_skipped(), 0);
+        assert!(model.clear_completed_and_skipped().is_empty());
     }
 
     #[test]

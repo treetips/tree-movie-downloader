@@ -195,10 +195,7 @@ impl DownloadManager {
                 .items()
                 .iter()
                 .filter(|item| {
-                    matches!(
-                        item.status(),
-                        ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
-                    ) && only_site.is_none_or(|site| item.site() == site)
+                    item.status().is_startable() && only_site.is_none_or(|site| item.site() == site)
                 })
                 .map(|item| {
                     (
@@ -372,6 +369,8 @@ impl DownloadManager {
         };
 
         let taken = self.queue.update(cx, |model, cx| {
+            // 失敗項目が選ばれた場合は開始直前に待機中へ戻す（通常は開始前にまとめて戻し済み）。
+            model.retry(task.id);
             let item = model.take_item_for_site(site, task.id)?;
             cx.emit(QueueEvent::Changed);
             cx.notify();

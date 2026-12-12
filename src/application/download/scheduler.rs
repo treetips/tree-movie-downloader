@@ -156,14 +156,13 @@ impl DownloadScheduler {
     }
 }
 
+/// 開始可能な項目があるか。失敗も含むが、開始前に呼び出し側が待機中へ戻す前提
+/// (DownloadManager::reset_failed_items と開始時のリセットで担保する)。
 fn has_startable_for_site(queue: &Queue, site: Site) -> bool {
-    queue.items().iter().any(|item| {
-        item.site() == site
-            && matches!(
-                item.status(),
-                ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
-            )
-    })
+    queue
+        .items()
+        .iter()
+        .any(|item| item.site() == site && item.status().is_startable())
 }
 
 fn select_item(queue: &Queue, site: Site, id: Option<u64>) -> Option<QueueItem> {
@@ -176,6 +175,8 @@ fn select_item(queue: &Queue, site: Site, id: Option<u64>) -> Option<QueueItem> 
             })
             .cloned();
     }
+    // 失敗も最終候補として選ぶ。開始直前に呼び出し側で待機中へ戻される
+    // (DownloadManager::start_task 参照)ため、無言で開始できない状態にしない。
     queue
         .items()
         .iter()
@@ -185,6 +186,12 @@ fn select_item(queue: &Queue, site: Site, id: Option<u64>) -> Option<QueueItem> 
                 .items()
                 .iter()
                 .find(|item| item.site() == site && item.status() == ItemStatus::Queued)
+        })
+        .or_else(|| {
+            queue
+                .items()
+                .iter()
+                .find(|item| item.site() == site && item.status() == ItemStatus::Failed)
         })
         .cloned()
 }
@@ -307,6 +314,28 @@ mod tests {
             scheduler.toggle_site(Site::Other, &queue),
             ToggleDecision::Start
         );
+    }
+
+    #[test]
+    fn plans_failed_item_as_last_resort() {
+        let mut queue = queue();
+        let first = queue
+            .add_single_url(
+                "https://example.com/first",
+                DEFAULT_QUALITY,
+                DEFAULT_AUDIO,
+                DEFAULT_CONTAINER,
+                "/tmp",
+            )
+            .expect("add first");
+        queue.fail_item(first, "failed");
+        let scheduler = DownloadScheduler::default();
+        let settings = AppSettings::default();
+
+        let task = scheduler
+            .plan_start(Site::Other, None, false, &queue, &settings, None)
+            .expect("failed item");
+        assert_eq!(task.id, first);
     }
 
     #[test]

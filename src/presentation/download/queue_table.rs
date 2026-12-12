@@ -137,12 +137,7 @@ fn site_section(
         .filter(|item| item.status() == ItemStatus::Downloading)
         .count();
     let site_running = active > 0;
-    let has_startable = items.iter().any(|item| {
-        matches!(
-            item.status(),
-            ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
-        )
-    });
+    let has_startable = items.iter().any(|item| item.status().is_startable());
     let can_start = can_start_site(site_running, has_startable, updating);
     let logs = model.read(cx).logs_for_site(site);
     let log_count = logs.len();
