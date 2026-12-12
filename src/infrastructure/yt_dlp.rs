@@ -1497,27 +1497,45 @@ fn report_terminal_feedback(
 
     if settings.play_sound {
         let kind = if feedback.success { "success" } else { "error" };
-        let (selected, random) = if feedback.success {
-            (settings.success_sound.as_deref(), settings.success_random)
+        let (selected, random, folder) = if feedback.success {
+            (
+                settings.success_sound.as_deref(),
+                settings.success_random,
+                settings.success_sound_folder.as_deref(),
+            )
         } else {
-            (settings.error_sound.as_deref(), settings.error_random)
+            (
+                settings.error_sound.as_deref(),
+                settings.error_random,
+                settings.error_sound_folder.as_deref(),
+            )
         };
-        let options = resources.scan_sounds(kind);
+        let options = resources.scan_sounds(kind, folder);
+        // 同梱サンプルをフォールバックとする。選択中のファイルが見つからない場合や
+        // ランダム対象のユーザーサウンドが無い場合は、先頭のサンプルを再生する。
+        let sample = options
+            .iter()
+            .find(|option| option.id.starts_with("bundled:"))
+            .or_else(|| options.first());
         let sound = if random {
-            if options.is_empty() {
-                None
+            let user_options: Vec<_> = options
+                .iter()
+                .filter(|option| !option.id.starts_with("bundled:"))
+                .collect();
+            if user_options.is_empty() {
+                sample.map(|option| option.path.clone())
             } else {
                 let index = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
-                    .map(|duration| duration.subsec_nanos() as usize % options.len())
+                    .map(|duration| duration.subsec_nanos() as usize % user_options.len())
                     .unwrap_or(0);
-                Some(options[index].path.clone())
+                Some(user_options[index].path.clone())
             }
         } else {
             selected
                 .and_then(|id| options.iter().find(|option| option.id == id))
+                .or(sample)
                 .map(|option| option.path.clone())
-                .or_else(|| options.first().map(|option| option.path.clone()))
         };
         if let Some(path) = sound {
             let _ = resources.play_sound(&path);

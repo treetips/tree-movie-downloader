@@ -86,6 +86,41 @@ fn english(japanese: &str) -> &str {
         ".config/tree-movie-downloader/sounds/error 配下に音声ファイルを配置すると、自分が用意したファイルを選択することができます。\nサンプル音声は「効果音ラボ https://soundeffect-lab.info/」を利用しています。" => {
             "Place audio files under .config/tree-movie-downloader/sounds/error to use your own.\nSample sounds are from Sound Effect Lab https://soundeffect-lab.info/."
         }
+        "成功時のサウンドフォルダ" => "Success sound folder",
+        "失敗時のサウンドフォルダ" => "Error sound folder",
+        "成功時のサウンドフォルダを選択" => "Choose success sound folder",
+        "失敗時のサウンドフォルダを選択" => "Choose error sound folder",
+        "空欄時はOSのミュージックフォルダ" => "OS Music folder when empty",
+        "成功時のサウンドを置くフォルダを選べます。空欄時はOSのミュージックフォルダ配下のsuccessフォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は MP3・WAV・FLAC・M4A・AAC・OGG・AIFF・CAF です。サウンドファイルが無い場合はサンプルサウンドが使われます。" => {
+            "Choose the folder that contains the success sounds. When empty, the success subfolder of the OS Music folder is used. After adding or removing files in the folder, press Refresh to update the list. Supported formats are MP3, WAV, FLAC, M4A, AAC, OGG, AIFF, and CAF. When no sound file is found, a sample sound is used."
+        }
+        "失敗時のサウンドを置くフォルダを選べます。空欄時はOSのミュージックフォルダ配下のerrorフォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は MP3・WAV・FLAC・M4A・AAC・OGG・AIFF・CAF です。サウンドファイルが無い場合はサンプルサウンドが使われます。" => {
+            "Choose the folder that contains the error sounds. When empty, the error subfolder of the OS Music folder is used. After adding or removing files in the folder, press Refresh to update the list. Supported formats are MP3, WAV, FLAC, M4A, AAC, OGG, AIFF, and CAF. When no sound file is found, a sample sound is used."
+        }
+        "成功時のサウンドフォルダが見つかりません: {}" => {
+            "Success sound folder not found: {}"
+        }
+        "失敗時のサウンドフォルダが見つかりません: {}" => {
+            "Error sound folder not found: {}"
+        }
+        "成功時のサウンド一覧を更新しました（{}件）" => {
+            "Updated the success sound list ({} items)"
+        }
+        "失敗時のサウンド一覧を更新しました（{}件）" => {
+            "Updated the error sound list ({} items)"
+        }
+        "フォルダを再読み込みして成功時のサウンド一覧を更新" => {
+            "Reload the folder and update the success sound list"
+        }
+        "フォルダを再読み込みして失敗時のサウンド一覧を更新" => {
+            "Reload the folder and update the error sound list"
+        }
+        "「成功時のサウンドフォルダ」で選んだフォルダ内のサウンドが表示されます。サウンドファイルが無い場合はサンプルサウンドが使われます。" => {
+            "Sounds in the folder chosen under Success sound folder are shown. When no sound file is found, a sample sound is used."
+        }
+        "「失敗時のサウンドフォルダ」で選んだフォルダ内のサウンドが表示されます。サウンドファイルが無い場合はサンプルサウンドが使われます。" => {
+            "Sounds in the folder chosen under Error sound folder are shown. When no sound file is found, a sample sound is used."
+        }
         "基本設定" => "General",
         "外観モード" => "Appearance",
         "言語" => "Language",

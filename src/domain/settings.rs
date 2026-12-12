@@ -345,8 +345,10 @@ pub struct AppSettings {
     pub play_sound: bool,
     pub success_sound: Option<String>,
     pub success_random: bool,
+    pub success_sound_folder: Option<String>,
     pub error_sound: Option<String>,
     pub error_random: bool,
+    pub error_sound_folder: Option<String>,
     pub appearance: AppearanceMode,
     pub language: Language,
     pub font_scale: FontScale,
@@ -391,8 +393,10 @@ impl Default for AppSettings {
             play_sound: false,
             success_sound: None,
             success_random: false,
+            success_sound_folder: None,
             error_sound: None,
             error_random: false,
+            error_sound_folder: None,
             appearance: AppearanceMode::Auto,
             language: Language::default(),
             font_scale: FontScale::default(),
@@ -468,6 +472,8 @@ mod tests {
             font_scale: FontScale::Large,
             play_sound: true,
             success_random: true,
+            success_sound_folder: Some("/tmp/success-sounds".into()),
+            error_sound_folder: Some("/tmp/error-sounds".into()),
             wallpaper: Some("user:/tmp/wallpaper.jpg".into()),
             wallpaper_opacity: 0.5,
             background_color: Some("#1E1E1E".into()),
@@ -490,6 +496,14 @@ mod tests {
         assert_eq!(restored.font_scale, FontScale::Large);
         assert!(restored.play_sound);
         assert!(restored.success_random);
+        assert_eq!(
+            restored.success_sound_folder.as_deref(),
+            Some("/tmp/success-sounds")
+        );
+        assert_eq!(
+            restored.error_sound_folder.as_deref(),
+            Some("/tmp/error-sounds")
+        );
         assert_eq!(
             restored.wallpaper.as_deref(),
             Some("user:/tmp/wallpaper.jpg")

@@ -1,6 +1,9 @@
 # ADRはローカルで管理する
 /docs/adr
 
+# コードレビューログはローカルで管理する
+/docs/code-review
+
 # skillsはgit管理しない
 .agents/skills
 .dsh/*
