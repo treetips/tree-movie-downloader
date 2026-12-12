@@ -18,13 +18,13 @@ use crate::domain::settings::{AppSettings, WallpaperSource};
 
 use crate::domain::app::APP_DIR_NAME;
 
-/// ユーザーが編集する設定・サウンド・背景画像のディレクトリ。
-/// `~/.config/tree-movie-downloader`。
 /// 既定の背景画像フォルダ。OSの写真フォルダ（macOSではピクチャ）。
 pub fn default_wallpaper_folder() -> PathBuf {
     home_dir().join("Pictures")
 }
 
+/// ユーザーが編集する設定・サウンド・背景画像のディレクトリ。
+/// `~/.config/tree-movie-downloader`。
 pub fn config_dir() -> PathBuf {
     home_dir().join(".config").join(APP_DIR_NAME)
 }
@@ -111,7 +111,7 @@ impl JsonSettingsStore {
     }
 
     #[cfg(test)]
-    fn with_path(path: PathBuf) -> Self {
+    pub(crate) fn with_path(path: PathBuf) -> Self {
         Self {
             path: Some(path),
             ..Self::default()

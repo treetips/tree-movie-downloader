@@ -20,8 +20,8 @@ use crate::application::download::engine::{
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::domain::app::APP_NAME;
 use crate::domain::download::{
-    AudioCodec, AudioQuality, Container, Quality, Site, VideoCodec, compact_url, is_bilibili_url,
-    yt_dlp_url,
+    AudioCodec, AudioQuality, Container, IDLE_TIMEOUT_MESSAGE, Quality, Site, VideoCodec,
+    compact_url, is_bilibili_url, yt_dlp_url,
 };
 use crate::infrastructure::file_actions::expand_path;
 use crate::infrastructure::tools::{ToolPaths, is_executable_file};
@@ -643,8 +643,9 @@ fn run_once(
                         RunOutcome::Cancelled
                     } else {
                         RunOutcome::Failed(format!(
-                            "yt-dlpが{}秒間出力を返さなかったためタイムアウトしました。ネットワークまたは認証設定を確認してください。",
-                            IDLE_TIMEOUT.as_secs()
+                            "yt-dlpが{}秒間{}しました。ネットワークまたは認証設定を確認してください。",
+                            IDLE_TIMEOUT.as_secs(),
+                            IDLE_TIMEOUT_MESSAGE
                         ))
                     };
                 }
@@ -691,8 +692,9 @@ fn run_once(
     }
     if timed_out.load(Ordering::SeqCst) {
         return RunOutcome::Failed(format!(
-            "yt-dlpが{}秒間出力を返さなかったためタイムアウトしました。ネットワークまたは認証設定を確認してください。",
-            IDLE_TIMEOUT.as_secs()
+            "yt-dlpが{}秒間{}しました。ネットワークまたは認証設定を確認してください。",
+            IDLE_TIMEOUT.as_secs(),
+            IDLE_TIMEOUT_MESSAGE
         ));
     }
 

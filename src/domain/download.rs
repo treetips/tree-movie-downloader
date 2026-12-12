@@ -560,6 +560,9 @@ impl ItemStatus {
 }
 
 /// 進捗不明の内部判定と表示に使う sentinel。表示を変更する場合は判定ヘルパーも一緒に更新する。
+/// yt-dlp が無出力でタイムアウトしたことを表す共通の文言。生成側と判定側で共有する。
+pub const IDLE_TIMEOUT_MESSAGE: &str = "出力を返さなかったためタイムアウト";
+
 pub(crate) const UNKNOWN_PROGRESS: &str = "—";
 const LOG_URL_LIMIT: usize = 64;
 

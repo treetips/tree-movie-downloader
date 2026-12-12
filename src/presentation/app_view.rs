@@ -710,6 +710,9 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
         self.ensure_settings_page(window, cx);
         let Some(page) = self.settings_page.clone() else {
             return;
@@ -2778,7 +2781,6 @@ impl Render for AppView {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Once;
 
     use gpui_kit::component::TitleBar;
     use gpui_kit::test::TestWindowExt;
@@ -2787,20 +2789,19 @@ mod tests {
     use super::{AppView, load_settings_data};
     use crate::presentation::settings::page::SettingsSection;
 
-    static TEST_HOME: Once = Once::new();
-
-    /// テスト用の一時 HOME を用意する。通常の設定に依存しない。
-    fn use_isolated_home() {
-        TEST_HOME.call_once(|| {
-            let home = std::env::temp_dir().join("tree-movie-downloader-ui-test");
-            let _ = std::fs::remove_dir_all(&home);
-            std::fs::create_dir_all(&home).expect("create test home dir");
-            // SAFETY: Once で単一スレッドから一度だけ設定し、他テストは HOME の
-            // 現在値で一貫して計算するため競合しない。
-            unsafe {
-                std::env::set_var("HOME", &home);
-            }
-        });
+    /// 設定の保存先だけを一時ディレクトリへ差し替えたサービスを用意する。
+    /// 環境変数HOMEには触れないため、他のテストと競合しない。
+    fn isolated_services() -> crate::application::services::AppServices {
+        let mut services = crate::composition::build_services();
+        let dir = std::env::temp_dir().join("tree-movie-downloader-ui-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test settings dir");
+        services.settings = std::sync::Arc::new(
+            crate::infrastructure::settings::JsonSettingsStore::with_path(
+                dir.join("settings.json"),
+            ),
+        );
+        services
     }
 
     fn current_section(cx: &App, view: &Entity<AppView>) -> Option<SettingsSection> {
@@ -2812,9 +2813,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn settings_dialog_opens_and_switches_sections(cx: &mut TestAppContext) {
-        use_isolated_home();
         cx.update(gpui_kit::init);
-        let services = crate::composition::build_services();
+        let services = isolated_services();
         let options = gpui_kit::WindowOptions {
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds::new(
                 gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use chrono::Local;
 
 use crate::domain::download::{
-    AudioCodec, AudioQuality, Container, DownloadSettings, ItemStatus, Quality, Site,
-    UNKNOWN_PROGRESS, VideoCodec, compact_url, is_http_url, nonempty_metadata,
+    AudioCodec, AudioQuality, Container, DownloadSettings, IDLE_TIMEOUT_MESSAGE, ItemStatus,
+    Quality, Site, UNKNOWN_PROGRESS, VideoCodec, compact_url, is_http_url, nonempty_metadata,
 };
 
 #[cfg(test)]
@@ -331,7 +331,7 @@ pub struct Queue {
 
 /// yt-dlp が無出力のままタイムアウトしたエラーか。
 fn is_timeout_error(error: &str) -> bool {
-    error.contains("出力を返さなかったためタイムアウト")
+    error.contains(IDLE_TIMEOUT_MESSAGE)
 }
 
 impl Queue {
@@ -1258,6 +1258,7 @@ impl Queue {
         let resuming = item.status == ItemStatus::Paused;
         item.status = ItemStatus::Downloading;
         item.error = None;
+        item.timed_out = false;
         item.eta = None;
         if !resuming {
             item.progress = 0.0;
@@ -2405,7 +2406,9 @@ mod tests {
             .expect("failed demo item");
         model.fail_item(
             id,
-            "yt-dlpが180秒間出力を返さなかったためタイムアウトしました。ネットワークまたは認証設定を確認してください。",
+            format!(
+                "yt-dlpが180秒間{IDLE_TIMEOUT_MESSAGE}しました。ネットワークまたは認証設定を確認してください。"
+            ),
         );
         assert!(model.item(id).expect("item").timed_out());
 

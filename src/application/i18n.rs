@@ -111,6 +111,7 @@ fn english(japanese: &str) -> &str {
         "背景画像を置くフォルダを選べます。空欄時はOSの写真フォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は JPG・JPEG・PNG・WebP・JXL です。" => {
             "Choose the folder that contains wallpaper images. When empty, the OS Photos folder is used. After adding or removing files in the folder, press Refresh to update the list. Supported formats are JPG, JPEG, PNG, WebP, and JXL."
         }
+        "背景画像フォルダが見つかりません: {}" => "Wallpaper folder not found: {}",
         "背景画像の一覧を更新しました（{}件）" => {
             "Updated the wallpaper list ({} items)"
         }

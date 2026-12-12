@@ -352,7 +352,10 @@ mod tests {
             .expect("add first");
         timed_out_queue.fail_item(
             first,
-            "yt-dlpが180秒間出力を返さなかったためタイムアウトしました。",
+            format!(
+                "yt-dlpが180秒間{}しました。",
+                crate::domain::download::IDLE_TIMEOUT_MESSAGE
+            ),
         );
         let scheduler = DownloadScheduler::default();
         let settings = AppSettings::default();

@@ -680,6 +680,16 @@ impl SettingsPage {
             "" => None,
             text => Some(text.to_string()),
         };
+        if let Some(folder) = &folder {
+            let expanded = expand_home_folder(folder);
+            if !expanded.is_dir() {
+                window.push_notification(
+                    Notification::warning(tf!("背景画像フォルダが見つかりません: {}", folder)),
+                    cx,
+                );
+                return;
+            }
+        }
         if self.settings.wallpaper_folder != folder {
             self.settings.wallpaper_folder = folder.clone();
             self.save(window, cx);
@@ -736,8 +746,12 @@ impl SettingsPage {
             .and_then(|id| self.wallpapers.iter().find(|wallpaper| wallpaper.id == id))
             .map(|wallpaper| wallpaper.source.clone());
         self.wallpaper_state.update(cx, |state, cx| {
+            // ソースが変わったときだけ画像をクリアする。同じ画像の再読み込みでは
+            // 差分検知で再デコードが走らず、プレビューが空のままになるため。
+            if state.source != source {
+                state.image = None;
+            }
             state.source = source;
-            state.image = None;
             cx.notify();
         });
         if changed {
@@ -2639,6 +2653,20 @@ impl Render for SettingsPage {
             .child(self.render_sidebar(cx))
             .child(div().flex_1().min_w_0().min_h_0().h_full().child(content))
     }
+}
+
+fn expand_home_folder(path: &str) -> std::path::PathBuf {
+    if path == "~" {
+        return std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+    }
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return std::path::PathBuf::from(home).join(rest);
+    }
+    std::path::PathBuf::from(path)
 }
 
 fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> impl IntoElement {

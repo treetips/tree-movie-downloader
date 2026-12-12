@@ -1623,12 +1623,15 @@ impl ItemActions {
         let remove_enabled = status == ItemStatus::Skipped
             || (matches!(
                 status,
-                ItemStatus::Queued | ItemStatus::Failed | ItemStatus::Completed
+                ItemStatus::Queued
+                    | ItemStatus::Paused
+                    | ItemStatus::Failed
+                    | ItemStatus::Completed
             ) && !running);
         Self {
             pause_enabled: status == ItemStatus::Downloading,
             resume_enabled: status == ItemStatus::Paused && !updating,
-            cancel_enabled: matches!(status, ItemStatus::Downloading | ItemStatus::Paused),
+            cancel_enabled: matches!(status, ItemStatus::Downloading | ItemStatus::Queued),
             remove_enabled,
             play_enabled: matches!(status, ItemStatus::Completed | ItemStatus::Skipped)
                 && has_output_path,
@@ -1856,7 +1859,7 @@ mod tests {
         // (一時停止, 再開, キャンセル, 削除, 再生, URLコピー, タイトルコピー)
         assert_eq!(
             actions(ItemStatus::Queued, false),
-            (false, false, false, true, false, true, false)
+            (false, false, true, true, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Downloading, false),
@@ -1864,7 +1867,7 @@ mod tests {
         );
         assert_eq!(
             actions(ItemStatus::Paused, false),
-            (false, true, true, false, false, true, false)
+            (false, true, false, true, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Failed, false),
@@ -1896,7 +1899,7 @@ mod tests {
         );
         assert_eq!(
             actions(ItemStatus::Paused, true),
-            (false, true, true, false, false, true, false)
+            (false, true, false, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Failed, true),
@@ -1908,7 +1911,7 @@ mod tests {
         );
         assert_eq!(
             actions(ItemStatus::Queued, true),
-            (false, false, false, false, false, true, false)
+            (false, false, true, false, false, true, false)
         );
     }
 
