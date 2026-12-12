@@ -54,7 +54,7 @@ impl DownloadScheduler {
             ToggleDecision::Stop
         } else if queue.site_is_running(site) {
             ToggleDecision::MarkPaused
-        } else if has_pending_for_site(queue, site) {
+        } else if has_startable_for_site(queue, site) {
             ToggleDecision::Start
         } else {
             ToggleDecision::None
@@ -64,7 +64,7 @@ impl DownloadScheduler {
     pub fn pending_sites(&self, queue: &Queue) -> Vec<Site> {
         Site::ALL
             .into_iter()
-            .filter(|site| !self.is_active(*site) && has_pending_for_site(queue, *site))
+            .filter(|site| !self.is_active(*site) && has_startable_for_site(queue, *site))
             .collect()
     }
 
@@ -156,9 +156,13 @@ impl DownloadScheduler {
     }
 }
 
-fn has_pending_for_site(queue: &Queue, site: Site) -> bool {
+fn has_startable_for_site(queue: &Queue, site: Site) -> bool {
     queue.items().iter().any(|item| {
-        item.site() == site && matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued)
+        item.site() == site
+            && matches!(
+                item.status(),
+                ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
+            )
     })
 }
 
@@ -282,6 +286,27 @@ mod tests {
             .plan_start(Site::Other, None, false, &queue, &settings, None)
             .expect("paused item");
         assert_eq!(task.id, first);
+    }
+
+    #[test]
+    fn failed_only_site_is_pending() {
+        let mut queue = queue();
+        let first = queue
+            .add_single_url(
+                "https://example.com/first",
+                DEFAULT_QUALITY,
+                DEFAULT_AUDIO,
+                DEFAULT_CONTAINER,
+                "/tmp",
+            )
+            .expect("add first");
+        queue.fail_item(first, "failed");
+        let scheduler = DownloadScheduler::default();
+        assert_eq!(scheduler.pending_sites(&queue), vec![Site::Other]);
+        assert_eq!(
+            scheduler.toggle_site(Site::Other, &queue),
+            ToggleDecision::Start
+        );
     }
 
     #[test]

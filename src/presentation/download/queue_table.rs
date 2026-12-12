@@ -137,11 +137,13 @@ fn site_section(
         .filter(|item| item.status() == ItemStatus::Downloading)
         .count();
     let site_running = active > 0;
-    let has_startable = items
-        .iter()
-        .any(|item| matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued));
+    let has_startable = items.iter().any(|item| {
+        matches!(
+            item.status(),
+            ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
+        )
+    });
     let can_start = can_start_site(site_running, has_startable, updating);
-    let has_failed = items.iter().any(|item| item.status() == ItemStatus::Failed);
     let logs = model.read(cx).logs_for_site(site);
     let log_count = logs.len();
     let log_expanded = downloads.read(cx).log_expanded(site);
@@ -149,7 +151,6 @@ fn site_section(
     let log_clear_model = model.clone();
     let log_menu_model = model.clone();
     let toggle_downloads = downloads.clone();
-    let retry_model = model.clone();
     let clear_model = model.clone();
     let clear_downloads = downloads.clone();
     let row_downloads = downloads.clone();
@@ -214,26 +215,6 @@ fn site_section(
                 .on_click(move |_, _, cx| {
                     toggle_downloads.update(cx, |manager, cx| {
                         manager.toggle_site(site, cx);
-                    });
-                }),
-        )
-        .child(
-            Button::new(SharedString::from(format!("site-retry-{}", site.label())))
-                .ghost()
-                .xsmall()
-                .icon(IconName::RotateCcw)
-                .label(t("再試行"))
-                .tooltip(if running {
-                    t("実行中は再試行できません")
-                } else {
-                    t("このサイトの失敗した項目を再試行")
-                })
-                .disabled(!has_failed || running)
-                .on_click(move |_, _, cx| {
-                    retry_model.update(cx, |model, cx| {
-                        model.retry_failed_for_site(site);
-                        cx.emit(QueueEvent::Changed);
-                        cx.notify();
                     });
                 }),
         )
@@ -549,7 +530,7 @@ fn queue_row(
         .child(cell(progress_cell(&item, cx), W_PROGRESS))
         .child(cell(size_cell(&item, cx), W_SIZE))
         .child(action_cell(
-            primary_actions_cell(row_model.clone(), &item, running, downloads, actions),
+            primary_actions_cell(&item, downloads, actions),
             W_ACTIONS_1,
         ))
         .child(action_cell(
@@ -560,7 +541,6 @@ fn queue_row(
 
     if is_running {
         FlowingLightFrame::new(format!("queue-row-{}", item.id()), true, row)
-            .flat()
             .without_shadow()
             .into_any_element()
     } else {
@@ -1630,7 +1610,6 @@ struct ItemActions {
     pause_enabled: bool,
     resume_enabled: bool,
     cancel_enabled: bool,
-    retry_enabled: bool,
     remove_enabled: bool,
     play_enabled: bool,
     copy_url_enabled: bool,
@@ -1645,7 +1624,6 @@ impl ItemActions {
         has_output_path: bool,
         has_title: bool,
     ) -> Self {
-        let retry_enabled = status == ItemStatus::Failed && !running;
         // スキップ済みはダウンロード実行中であっても削除できる。
         let remove_enabled = status == ItemStatus::Skipped
             || (matches!(
@@ -1656,7 +1634,6 @@ impl ItemActions {
             pause_enabled: status == ItemStatus::Downloading,
             resume_enabled: status == ItemStatus::Paused && !updating,
             cancel_enabled: matches!(status, ItemStatus::Downloading | ItemStatus::Paused),
-            retry_enabled,
             remove_enabled,
             play_enabled: matches!(status, ItemStatus::Completed | ItemStatus::Skipped)
                 && has_output_path,
@@ -1671,17 +1648,13 @@ fn action_button(id: impl Into<ElementId>) -> Button {
 }
 
 fn primary_actions_cell(
-    model: Entity<QueueModel>,
     item: &QueueItem,
-    running: bool,
     downloads: Entity<DownloadManager>,
     actions: ItemActions,
 ) -> AnyElement {
-    let retry_model = model.clone();
     let pause_downloads = downloads.clone();
     let resume_downloads = downloads.clone();
     let cancel_downloads = downloads.clone();
-    let retry_id = item.id();
     let pause_id = item.id();
     let resume_id = item.id();
     let cancel_id = item.id();
@@ -1741,25 +1714,6 @@ fn primary_actions_cell(
                     if let Err(error) = result {
                         window.push_notification(Notification::error(error), cx);
                     }
-                }),
-        )
-        .child(
-            action_button(("retry", retry_id))
-                .icon(IconName::RotateCcw)
-                .label(t("再試行"))
-                .tooltip(if running {
-                    t("実行中は再試行できません")
-                } else {
-                    t("再試行")
-                })
-                .accessibility_label(tf!("再試行: {}", item_url))
-                .disabled(!actions.retry_enabled)
-                .on_click(move |_, _, cx| {
-                    retry_model.update(cx, |model, cx| {
-                        model.retry(retry_id);
-                        cx.emit(QueueEvent::Changed);
-                        cx.notify();
-                    });
                 }),
         )
         .into_any_element()
@@ -1889,16 +1843,12 @@ mod tests {
     use crate::application::files::FileLauncher;
     use crate::infrastructure::file_actions::MacFileLauncher;
 
-    fn actions(
-        status: ItemStatus,
-        running: bool,
-    ) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
+    fn actions(status: ItemStatus, running: bool) -> (bool, bool, bool, bool, bool, bool, bool) {
         let actions = ItemActions::new(running, false, status, true, true);
         (
             actions.pause_enabled,
             actions.resume_enabled,
             actions.cancel_enabled,
-            actions.retry_enabled,
             actions.remove_enabled,
             actions.play_enabled,
             actions.copy_url_enabled,
@@ -1908,30 +1858,30 @@ mod tests {
 
     #[test]
     fn row_actions_follow_item_status() {
-        // (一時停止, 再開, キャンセル, 再試行, 削除, 再生, URLコピー, タイトルコピー)
+        // (一時停止, 再開, キャンセル, 削除, 再生, URLコピー, タイトルコピー)
         assert_eq!(
             actions(ItemStatus::Queued, false),
-            (false, false, false, false, true, false, true, false)
+            (false, false, false, true, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Downloading, false),
-            (true, false, true, false, false, false, true, false)
+            (true, false, true, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Paused, false),
-            (false, true, true, false, false, false, true, false)
+            (false, true, true, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Failed, false),
-            (false, false, false, true, true, false, true, false)
+            (false, false, false, true, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Completed, false),
-            (false, false, false, false, true, true, true, true)
+            (false, false, false, true, true, true, true)
         );
         assert_eq!(
             actions(ItemStatus::Skipped, false),
-            (false, false, false, false, true, true, true, false)
+            (false, false, false, true, true, true, false)
         );
     }
 
@@ -1939,31 +1889,31 @@ mod tests {
     fn skipped_items_can_be_removed_while_running() {
         assert_eq!(
             actions(ItemStatus::Skipped, true),
-            (false, false, false, false, true, true, true, false)
+            (false, false, false, true, true, true, false)
         );
     }
 
     #[test]
-    fn running_disables_remove_and_retry_but_allows_pause_and_cancel() {
+    fn running_disables_remove_but_allows_pause_and_cancel() {
         assert_eq!(
             actions(ItemStatus::Downloading, true),
-            (true, false, true, false, false, false, true, false)
+            (true, false, true, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Paused, true),
-            (false, true, true, false, false, false, true, false)
+            (false, true, true, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Failed, true),
-            (false, false, false, false, false, false, true, false)
+            (false, false, false, false, false, true, false)
         );
         assert_eq!(
             actions(ItemStatus::Completed, true),
-            (false, false, false, false, false, true, true, true)
+            (false, false, false, false, true, true, true)
         );
         assert_eq!(
             actions(ItemStatus::Queued, true),
-            (false, false, false, false, false, false, true, false)
+            (false, false, false, false, false, true, false)
         );
     }
 

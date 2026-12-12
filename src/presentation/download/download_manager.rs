@@ -75,14 +75,30 @@ impl DownloadManager {
                 });
             }
             ToggleDecision::Start => {
+                self.reset_failed_items(Some(site), cx);
                 self.precheck_existing_downloads(Some(site), cx, FollowUp::Site(site));
             }
             ToggleDecision::None => {}
         }
     }
 
-    /// 待機中・一時停止の項目があるサイトを開始する。ツールバーの `開始する` から使う。
+    /// 失敗した項目を待機状態へ戻す。完了・スキップは対象にしない。
+    fn reset_failed_items(&mut self, only_site: Option<Site>, cx: &mut Context<Self>) {
+        self.queue.update(cx, |model, cx| {
+            let retried = match only_site {
+                Some(site) => model.retry_failed_for_site(site),
+                None => model.retry_failed(),
+            };
+            if retried > 0 {
+                cx.emit(QueueEvent::Changed);
+                cx.notify();
+            }
+        });
+    }
+
+    /// 完了・スキップ以外の項目があるサイトを開始する。ツールバーの `開始する` から使う。
     pub fn start_pending_sites(&mut self, cx: &mut Context<Self>) {
+        self.reset_failed_items(None, cx);
         self.precheck_existing_downloads(None, cx, FollowUp::Pending);
     }
 
@@ -106,6 +122,7 @@ impl DownloadManager {
         match decision {
             ToggleAllDecision::Pause => self.pause_all(cx),
             ToggleAllDecision::Start => {
+                self.reset_failed_items(None, cx);
                 self.precheck_existing_downloads(None, cx, FollowUp::All);
             }
         }
@@ -161,7 +178,7 @@ impl DownloadManager {
     ///
     /// URLからIDが直接取れる項目だけを対象とし、保存先フォルダの走査を
     /// 並列化して一括で行う（並列数はCPUコア数の半分程度に抑える）。
-    /// 対象は開始しようとしているサイトの待機中・一時停止中の項目に限る。
+    /// 対象は開始しようとしているサイトの開始できる（待機中・一時停止・失敗）項目に限る。
     /// IDが取れない項目や見つからなかった項目は従来の処理に委ねる。
     fn precheck_existing_downloads(
         &mut self,
@@ -178,8 +195,10 @@ impl DownloadManager {
                 .items()
                 .iter()
                 .filter(|item| {
-                    matches!(item.status(), ItemStatus::Paused | ItemStatus::Queued)
-                        && only_site.is_none_or(|site| item.site() == site)
+                    matches!(
+                        item.status(),
+                        ItemStatus::Paused | ItemStatus::Queued | ItemStatus::Failed
+                    ) && only_site.is_none_or(|site| item.site() == site)
                 })
                 .map(|item| {
                     (

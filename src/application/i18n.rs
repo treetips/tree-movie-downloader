@@ -288,8 +288,8 @@ fn english(japanese: &str) -> &str {
             "You will be taken to the main screen automatically when setup finishes."
         }
         "開始する" => "Start",
-        "待機中・一時停止のキューを開始します。" => {
-            "Starts pending and paused items in the queue."
+        "完了・スキップ以外のキューを開始します。" => {
+            "Starts all items in the queue except completed and skipped ones."
         }
         "中断する" => "Suspend",
         "全てのダウンロード処理を一時中断します。\n中断したキューは再開することができます。" => {
@@ -299,9 +299,26 @@ fn english(japanese: &str) -> &str {
         "中断したキューを対象に、\nダウンロード時に作成された一時ファイルを極力削除してキューから削除します。" => {
             "Removes suspended items from the queue and deletes the temporary files created by the download where possible."
         }
-        "キューを空にする" => "Clear queue",
-        "キューの状態に関わらず全削除します。\n中断した場合は一時ファイルが残る場合があります。" => {
-            "Removes every item regardless of its state.\nTemporary files may remain for suspended items."
+        "一括操作" => "Bulk actions",
+        "キューをまとめて操作します。" => "Perform actions on the queue in bulk.",
+        "キューを全削除する" => "Delete the entire queue",
+        "完了・スキップのキューを削除" => "Delete completed and skipped queue items",
+        "未完了のキューのURLをコピー" => "Copy URLs of incomplete queue items",
+        "完了・スキップのキューを削除しますか？" => {
+            "Delete completed and skipped queue items?"
+        }
+        "完了・スキップした{}件の項目がキューから削除されます。ダウンロード済みのファイルは削除されません。" => {
+            "{} completed or skipped item(s) will be removed from the queue. Downloaded files will not be deleted."
+        }
+        "削除する" => "Delete",
+        "実行中はキューを削除できません" => {
+            "Cannot delete queue items while downloading"
+        }
+        "{}件のURLをクリップボードにコピーしました" => {
+            "Copied {} URL(s) to the clipboard"
+        }
+        "完了・スキップのキューを削除しました（{}件）" => {
+            "Deleted completed and skipped queue items ({} items)"
         }
         "URLを追加…" => "Add URLs…",
         "実行中はURLを追加できません" => "Cannot add URLs while downloading",
@@ -342,7 +359,6 @@ fn english(japanese: &str) -> &str {
         }
         "このサイトのダウンロードを一時停止" => "Pause downloads for this site",
         "このサイトのダウンロードを開始" => "Start downloads for this site",
-        "このサイトの失敗した項目を再試行" => "Retry failed items for this site",
         "空にする" => "Clear",
         "このサイトのキューを空にする" => "Clear the queue for this site",
         "状態" => "Status",
@@ -603,7 +619,6 @@ fn english(japanese: &str) -> &str {
         "未取得" => "Unavailable",
         "詳細を表示" => "Show details",
         "ログをクリア" => "Clear log",
-        "実行中は再試行できません" => "Cannot retry while downloading",
         "{}（現在の画面）" => "{} (current page)",
         "実行中のダウンロードを停止してから更新を開始してください。" => {
             "Stop the running download before starting an update."

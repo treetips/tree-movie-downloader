@@ -158,6 +158,23 @@ impl QueueModel {
         self.metadata_generations.clear();
     }
 
+    /// 完了・スキップの項目だけを削除し、サムネイルなどのキャッシュも解放する。
+    pub fn clear_completed_and_skipped(&mut self) -> usize {
+        let ids: Vec<u64> = self
+            .queue
+            .items()
+            .iter()
+            .filter(|item| matches!(item.status(), ItemStatus::Completed | ItemStatus::Skipped))
+            .map(|item| item.id())
+            .collect();
+        let cleared = self.queue.clear_completed_and_skipped();
+        for id in ids {
+            self.thumbnails.remove(&id);
+            self.metadata_generations.remove(&id);
+        }
+        cleared
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn replace_completed_single_url(
         &mut self,
