@@ -47,7 +47,9 @@ use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_table::render_queue;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
-use crate::presentation::flowing_light_button::{FLOWING_BLUE, FlowingLightButton};
+use crate::presentation::flowing_light_button::{
+    FLOWING_BLUE, FlowingLightButton, FlowingLightFrame,
+};
 use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
 use crate::presentation::settings::page::{
     SettingsPage, SettingsPageData, SettingsPageEvent, SettingsSection, apply_theme,
@@ -1661,6 +1663,7 @@ impl AppView {
             LibraryUpdateState::Idle
         };
 
+        let mut update_available = false;
         let (tint, opacity, content): (Hsla, f32, AnyElement) = if state.is_checking()
             || library_state.is_checking()
         {
@@ -1779,6 +1782,7 @@ impl AppView {
                     .into_any_element(),
             )
         } else if let Some(label) = available_label {
+            update_available = true;
             let color = cx.theme().blue;
             (
                 color,
@@ -1826,7 +1830,12 @@ impl AppView {
             return div().into_any_element();
         };
 
-        h_flex()
+        let border_color = if update_available {
+            tint.opacity(0.0)
+        } else {
+            tint.opacity(0.35)
+        };
+        let pill = h_flex()
             .flex_shrink_0()
             .items_center()
             .gap_2()
@@ -1835,11 +1844,15 @@ impl AppView {
             .min_h_9()
             .rounded_full()
             .border_1()
-            .border_color(tint.opacity(0.35))
+            .border_color(border_color)
             .bg(tint.opacity(opacity))
             .text_color(cx.theme().foreground)
             .shadow_sm()
-            .child(content)
+            .child(content);
+
+        // アップデートがあるときだけ流光の縁で囲む。強調しないときは
+        // 透明な枠だけを確保し、ピルの見た目と大きさを変えない。
+        FlowingLightFrame::with_radius("update-area", update_available, px(18.), pill)
             .into_any_element()
     }
 
