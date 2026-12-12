@@ -1700,7 +1700,7 @@ fn primary_actions_cell(
                 .danger()
                 .icon(IconName::X)
                 .label(t("キャンセル"))
-                .tooltip(t("ダウンロードを中止してキューから削除"))
+                .tooltip(t("ダウンロードを中止して一時停止（次回開始時に再開）"))
                 .accessibility_label(tf!("キャンセル: {}", item_url))
                 .disabled(!actions.cancel_enabled)
                 .on_click(move |_, window, cx| {

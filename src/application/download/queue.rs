@@ -67,6 +67,7 @@ pub struct QueueItem {
     audio_codec_priority: [AudioCodec; 7],
     attempts: usize,
     error: Option<Arc<str>>,
+    timed_out: bool,
     output_path: Option<Arc<str>>,
     partial_path: Option<Arc<str>>,
     title: Option<Arc<str>>,
@@ -111,6 +112,7 @@ impl QueueItem {
             audio_codec_priority,
             attempts: 0,
             error: None,
+            timed_out: false,
             output_path: None,
             partial_path: None,
             title: None,
@@ -218,6 +220,10 @@ impl QueueItem {
         self.attempts
     }
 
+    pub fn timed_out(&self) -> bool {
+        self.timed_out
+    }
+
     pub fn error(&self) -> Option<&Arc<str>> {
         self.error.as_ref()
     }
@@ -247,6 +253,7 @@ impl QueueItem {
         self.thumbnail_url = None;
     }
 
+    // timed_out は再試行へ戻すときも維持し、次回開始時に強制再開へ引き継ぐ。
     fn reset_for_retry(&mut self) {
         self.status = ItemStatus::Queued;
         self.progress = 0.0;
@@ -320,6 +327,11 @@ pub struct Queue {
     default_destination: String,
     logs: Vec<LogEntry>,
     next_id: u64,
+}
+
+/// yt-dlp が無出力のままタイムアウトしたエラーか。
+fn is_timeout_error(error: &str) -> bool {
+    error.contains("出力を返さなかったためタイムアウト")
 }
 
 impl Queue {
@@ -1337,6 +1349,7 @@ impl Queue {
                 item.downloaded = item.total.clone();
             }
             item.error = None;
+            item.timed_out = false;
             item.output_path = path.map(Into::into);
             item.partial_path = None;
             let site = item.site;
@@ -1377,6 +1390,7 @@ impl Queue {
             item.eta = None;
             item.attempts += 1;
             let error = error.into();
+            item.timed_out = is_timeout_error(&error);
             item.error = Some(error.clone());
             let site = item.site;
             let url = compact_url(&item.url);
@@ -1386,7 +1400,7 @@ impl Queue {
 
     pub fn pause_item(&mut self, id: u64) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id)
-            && item.status == ItemStatus::Downloading
+            && matches!(item.status, ItemStatus::Downloading | ItemStatus::Queued)
         {
             item.status = ItemStatus::Paused;
             item.eta = None;
@@ -1508,6 +1522,7 @@ impl Queue {
         item.progress = 0.0;
         item.eta = None;
         item.error = None;
+        item.timed_out = false;
         item.output_path = Some(path.into());
         item.partial_path = None;
         if item.title.is_none() {
@@ -2380,6 +2395,31 @@ mod tests {
     }
 
     #[test]
+    fn timeout_failure_is_remembered_until_the_next_failure() {
+        let mut model = Queue::demo(default_downloads_dir());
+        let id = model
+            .items()
+            .iter()
+            .find(|item| item.status() == ItemStatus::Failed)
+            .map(|item| item.id())
+            .expect("failed demo item");
+        model.fail_item(
+            id,
+            "yt-dlpが180秒間出力を返さなかったためタイムアウトしました。ネットワークまたは認証設定を確認してください。",
+        );
+        assert!(model.item(id).expect("item").timed_out());
+
+        model.retry_failed();
+        assert!(
+            model.item(id).expect("item").timed_out(),
+            "retry reset keeps the timeout mark for the next start"
+        );
+
+        model.fail_item(id, "other failure");
+        assert!(!model.item(id).expect("item").timed_out());
+    }
+
+    #[test]
     fn site_is_detected_from_url_host() {
         assert_eq!(
             Site::from_url("https://www.youtube.com/watch?v=x"),
@@ -2758,6 +2798,25 @@ mod tests {
             started.partial_path.as_deref(),
             Some("/tmp/resume-test.part")
         );
+    }
+
+    #[test]
+    fn pausing_a_queued_item_keeps_it_in_the_queue() {
+        let mut model = Queue::demo(default_downloads_dir());
+        let id = model
+            .add_single_url(
+                "https://example.com/queued",
+                DEFAULT_QUALITY,
+                DEFAULT_AUDIO,
+                DEFAULT_CONTAINER,
+                "/tmp",
+            )
+            .expect("add queued item");
+
+        model.pause_item(id);
+
+        let item = model.item(id).expect("item remains in queue");
+        assert_eq!(item.status(), ItemStatus::Paused);
     }
 
     #[test]

@@ -49,41 +49,16 @@ struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match path {
-            "images/icon-tree-01.png" => {
-                return Ok(Some(Cow::Borrowed(ICON_PNG)));
-            }
-            "images/wallpaper/wallpaper1.jpg" => {
-                return Ok(Some(Cow::Borrowed(include_bytes!(
-                    "../assets/images/wallpaper/wallpaper1.jpg"
-                ))));
-            }
-            "images/wallpaper/wallpaper2.jpg" => {
-                return Ok(Some(Cow::Borrowed(include_bytes!(
-                    "../assets/images/wallpaper/wallpaper2.jpg"
-                ))));
-            }
-            "images/wallpaper/wallpaper3.jpg" => {
-                return Ok(Some(Cow::Borrowed(include_bytes!(
-                    "../assets/images/wallpaper/wallpaper3.jpg"
-                ))));
-            }
-            _ => {}
+        if path == "images/icon-tree-01.png" {
+            return Ok(Some(Cow::Borrowed(ICON_PNG)));
         }
         gpui_kit::assets::AllAssets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut paths = gpui_kit::assets::AllAssets.list(path)?;
-        for asset in [
-            "images/icon-tree-01.png",
-            "images/wallpaper/wallpaper1.jpg",
-            "images/wallpaper/wallpaper2.jpg",
-            "images/wallpaper/wallpaper3.jpg",
-        ] {
-            if asset.starts_with(path) {
-                paths.push(asset.into());
-            }
+        if "images/icon-tree-01.png".starts_with(path) {
+            paths.push("images/icon-tree-01.png".into());
         }
         Ok(paths)
     }

@@ -429,7 +429,7 @@ impl QuickDownloadView {
             .update(cx, |manager, cx| manager.cancel_item(id, cx));
         match result {
             Ok(()) => {
-                // 実行中の項目は停止イベントで削除されるため、追跡はその完了に任せる。
+                // 実行中の項目は停止イベントで一時停止になるため、追跡はその完了に任せる。
                 if self.queue.read(cx).item(id).is_none() {
                     self.job_id = None;
                 }
@@ -1218,7 +1218,7 @@ impl QuickDownloadView {
                                 .w_full()
                                 .icon(IconName::X)
                                 .label(t("キャンセル"))
-                                .tooltip(t("ダウンロードを中止してキューから削除"))
+                                .tooltip(t("ダウンロードを中止して一時停止（次回開始時に再開）"))
                                 .disabled(updating)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.cancel_current(cx);

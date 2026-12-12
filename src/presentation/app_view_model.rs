@@ -4,8 +4,6 @@
 pub enum Page {
     Batch,
     Quick,
-    Settings,
-    About,
 }
 
 pub struct AppViewModel {

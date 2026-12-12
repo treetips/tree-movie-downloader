@@ -97,8 +97,22 @@ fn english(japanese: &str) -> &str {
         }
         "文字の大きさ" => "Text size",
         "背景画像" => "Wallpaper",
-        ".config/tree-movie-downloader/wallpaper 配下に背景画像ファイルを配置すると、自分が用意したファイルを選択することができます。JPG・JPEG・PNG・WebP・JXLに対応しています。" => {
-            "Place wallpaper images under .config/tree-movie-downloader/wallpaper to use your own. JPG, JPEG, PNG, WebP, and JXL are supported."
+        "「背景画像フォルダ」で選んだフォルダ内の画像が表示されます。対応形式は JPG・JPEG・PNG・WebP・JXL です。" => {
+            "Images in the folder chosen under Wallpaper folder are shown. Supported formats are JPG, JPEG, PNG, WebP, and JXL."
+        }
+        "背景画像フォルダ" => "Wallpaper folder",
+        "選択" => "Choose",
+        "反映" => "Refresh",
+        "背景画像フォルダを選択" => "Choose wallpaper folder",
+        "空欄時はOSの写真フォルダ" => "OS Photos folder when empty",
+        "フォルダを再読み込みして背景画像一覧を更新" => {
+            "Reload the folder and update the wallpaper list"
+        }
+        "背景画像を置くフォルダを選べます。空欄時はOSの写真フォルダを使います。フォルダにファイルを追加・削除したときは「反映」を押すと一覧が更新されます。対応形式は JPG・JPEG・PNG・WebP・JXL です。" => {
+            "Choose the folder that contains wallpaper images. When empty, the OS Photos folder is used. After adding or removing files in the folder, press Refresh to update the list. Supported formats are JPG, JPEG, PNG, WebP, and JXL."
+        }
+        "背景画像の一覧を更新しました（{}件）" => {
+            "Updated the wallpaper list ({} items)"
         }
         "背景無し" => "None",
         "背景画像のシャッフル" => "Wallpaper shuffle",
@@ -345,6 +359,9 @@ fn english(japanese: &str) -> &str {
         "実行中または一時停止中の項目だけをキャンセルできます。" => {
             "Only running or paused items can be canceled."
         }
+        "実行中・一時停止中・待機中の項目だけをキャンセルできます。" => {
+            "Only running, paused, or queued items can be canceled."
+        }
         "ダウンロードを開始できませんでした: {}" => {
             "Could not start the download: {}"
         }
@@ -402,8 +419,8 @@ fn english(japanese: &str) -> &str {
         "再開できませんでした。ほかのダウンロードの完了後に再試行してください。" => {
             "Could not resume. Retry after the other downloads finish."
         }
-        "ダウンロードを中止してキューから削除" => {
-            "Cancel this download and remove it from the queue"
+        "ダウンロードを中止して一時停止（次回開始時に再開）" => {
+            "Stop this download and pause it (resumes on the next start)"
         }
         "キャンセル: {}" => "Canceled: {}",
         "再試行: {}" => "Retried: {}",

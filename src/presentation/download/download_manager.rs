@@ -153,7 +153,7 @@ impl DownloadManager {
             .collect();
         let mut cancelled = 0;
         for id in ids {
-            if self.cancel_item(id, cx).is_ok() {
+            if self.delete_item(id, cx).is_ok() {
                 cancelled += 1;
             }
         }
@@ -195,7 +195,9 @@ impl DownloadManager {
                 .items()
                 .iter()
                 .filter(|item| {
-                    item.status().is_startable() && only_site.is_none_or(|site| item.site() == site)
+                    item.status().is_startable()
+                        && !item.timed_out()
+                        && only_site.is_none_or(|site| item.site() == site)
                 })
                 .map(|item| {
                     (
@@ -307,8 +309,40 @@ impl DownloadManager {
         Ok(())
     }
 
-    /// 指定した項目をキャンセルする。実行中なら停止し、部分ファイルとキュー項目を削除する。
+    /// 指定した項目のダウンロードを中止する。キュー項目と部分ファイルは残すため、
+    /// 次回の開始で同じ項目から再開できる。キューからの削除は行わない。
     pub fn cancel_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
+        let status = {
+            let queue = self.queue.read(cx);
+            queue
+                .item(id)
+                .map(|item| item.status())
+                .ok_or_else(|| t("キャンセル対象の項目が見つかりません。").to_string())?
+        };
+        match status {
+            ItemStatus::Downloading => {
+                let active = {
+                    let queue = self.queue.read(cx);
+                    self.scheduler.running_item(id, queue)?
+                };
+                self.engine.cancel(&active);
+                Ok(())
+            }
+            ItemStatus::Paused => Ok(()),
+            ItemStatus::Queued => {
+                self.queue.update(cx, |model, cx| {
+                    model.pause_item(id);
+                    cx.emit(QueueEvent::Changed);
+                    cx.notify();
+                });
+                Ok(())
+            }
+            _ => Err(t("実行中・一時停止中・待機中の項目だけをキャンセルできます。").into()),
+        }
+    }
+
+    /// キュー項目と部分ファイルを削除する。一時停止中の一括キャンセル専用。
+    fn delete_item(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
         let status = {
             let queue = self.queue.read(cx);
             queue

@@ -20,6 +20,11 @@ use crate::domain::app::APP_DIR_NAME;
 
 /// ユーザーが編集する設定・サウンド・背景画像のディレクトリ。
 /// `~/.config/tree-movie-downloader`。
+/// 既定の背景画像フォルダ。OSの写真フォルダ（macOSではピクチャ）。
+pub fn default_wallpaper_folder() -> PathBuf {
+    home_dir().join("Pictures")
+}
+
 pub fn config_dir() -> PathBuf {
     home_dir().join(".config").join(APP_DIR_NAME)
 }
@@ -338,20 +343,13 @@ pub fn scan_sounds(kind: &str) -> Vec<SoundOption> {
 const WALLPAPER_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "jxl", "webp"];
 
 /// 背景画像の選択肢。同梱画像を先に、その後にユーザー画像を並べる。
-pub fn scan_wallpapers() -> Vec<WallpaperOption> {
+pub fn scan_wallpapers(folder: Option<&str>) -> Vec<WallpaperOption> {
     let mut options = Vec::new();
 
-    let bundled = assets_dir().join("images").join("wallpaper");
-    for path in files_with_extensions(&bundled, &WALLPAPER_EXTENSIONS) {
-        let name = file_name(&path);
-        options.push(WallpaperOption {
-            label: format!("（サンプル）{name}"),
-            id: format!("bundled:{name}"),
-            source: WallpaperSource::Bundled(name),
-        });
-    }
-
-    let user = config_dir().join("wallpaper");
+    let user = match folder.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => crate::infrastructure::file_actions::expand_path(text),
+        None => default_wallpaper_folder(),
+    };
     for path in files_with_extensions(&user, &WALLPAPER_EXTENSIONS) {
         if fs::File::open(&path).is_err() {
             continue;
@@ -419,8 +417,12 @@ impl AppResources for FileAppResources {
         scan_sounds(kind)
     }
 
-    fn scan_wallpapers(&self) -> Vec<WallpaperOption> {
-        scan_wallpapers()
+    fn scan_wallpapers(&self, folder: Option<&str>) -> Vec<WallpaperOption> {
+        scan_wallpapers(folder)
+    }
+
+    fn default_wallpaper_folder(&self) -> PathBuf {
+        default_wallpaper_folder()
     }
 
     fn play_sound(&self, path: &Path) -> std::io::Result<()> {
@@ -444,6 +446,7 @@ mod tests {
             font_scale: FontScale::Small,
             play_sound: true,
             wallpaper_opacity: 0.25,
+            wallpaper_folder: Some("/tmp/wallpapers".into()),
             destinations: vec!["/tmp/saved".into()],
             cookies_from_browser: CookieBrowser::Chrome,
             window_size: Some(WindowSize {
@@ -460,6 +463,7 @@ mod tests {
         assert_eq!(loaded.font_scale, FontScale::Small);
         assert!(loaded.play_sound);
         assert_eq!(loaded.wallpaper_opacity, 0.25);
+        assert_eq!(loaded.wallpaper_folder.as_deref(), Some("/tmp/wallpapers"));
         assert_eq!(loaded.destinations, vec!["/tmp/saved"]);
         assert_eq!(loaded.cookies_from_browser, CookieBrowser::Chrome);
         assert_eq!(
@@ -624,6 +628,30 @@ mod tests {
     #[test]
     fn ignores_non_bundle_executables() {
         assert!(bundle_resources_for(Path::new("/tmp/tree-movie-downloader")).is_none());
+    }
+
+    #[test]
+    fn scan_wallpapers_reads_the_selected_folder() {
+        let dir = std::env::temp_dir().join(format!("tmd-wallpaper-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create wallpaper folder");
+        let file = dir.join("my-wallpaper.jpg");
+        std::fs::write(&file, b"image").expect("write wallpaper file");
+
+        let options = scan_wallpapers(Some(dir.to_str().expect("utf8 path")));
+
+        assert!(
+            options
+                .iter()
+                .any(|option| option.id == format!("user:{}", file.display())),
+            "selected folder wallpaper is listed: {options:?}"
+        );
+        assert!(
+            scan_wallpapers(None)
+                .iter()
+                .all(|option| option.id != format!("user:{}", file.display())),
+            "default folder scan does not include the selected folder"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
