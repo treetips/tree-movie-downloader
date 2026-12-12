@@ -12,11 +12,9 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IndexPath, Selectable as _, Sizable as _, StyledExt as _, TitleBar,
     WindowExt as _,
-    alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants},
     h_flex,
     input::{Textarea, TextareaState},
-    link::Link,
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     progress::{Progress, ProgressCircle},
@@ -37,7 +35,7 @@ use crate::application::settings::{
 };
 use crate::application::tools::{DENO, FFMPEG, YT_DLP};
 use crate::application::wallpaper::WallpaperDecoder;
-use crate::domain::app::{APP_DISPLAY_NAME, APP_NAME, APP_VERSION};
+use crate::domain::app::{APP_DISPLAY_NAME, APP_NAME};
 use crate::domain::download::{
     AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
     ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index,
@@ -52,8 +50,8 @@ use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::flowing_light_button::{FLOWING_BLUE, FlowingLightButton};
 use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
 use crate::presentation::settings::page::{
-    SettingsPage, SettingsPageData, SettingsPageEvent, apply_theme, initial_wallpaper_source,
-    load_settings_data,
+    SettingsPage, SettingsPageData, SettingsPageEvent, SettingsSection, apply_theme,
+    initial_wallpaper_source, load_settings_data,
 };
 use crate::presentation::tools::bootstrap::{BootstrapPhase, ToolBootstrap};
 use crate::presentation::updates::controller::{
@@ -112,6 +110,18 @@ pub struct AppView {
 
 impl AppView {
     pub fn new(window: &mut Window, services: AppServices, cx: &mut Context<Self>) -> Self {
+        Self::new_inner(window, services, true, cx)
+    }
+
+    /// background_checks が false のときは実スレッドを使う更新確認と
+    /// ツール準備を開始しない。テスト基盤は他スレッドからのwakeを
+    /// 非決定的として検出するため、UIテストでは false を使う。
+    fn new_inner(
+        window: &mut Window,
+        services: AppServices,
+        background_checks: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let codec_editor_video = cx.new(|_| CodecPriorityEditor::new(true));
         let codec_editor_audio = cx.new(|_| CodecPriorityEditor::new(false));
         let (settings_save_sender, save_receiver) = smol::channel::unbounded::<StagedSettings>();
@@ -137,10 +147,14 @@ impl AppView {
         let tools = services.tools.clone();
         let wallpaper_decoder = services.wallpaper_decoder.clone();
         let tool_bootstrap = cx.new(|_| ToolBootstrap::new(tools.clone()));
-        tool_bootstrap.update(cx, |bootstrap, cx| bootstrap.start(cx));
+        if background_checks {
+            tool_bootstrap.update(cx, |bootstrap, cx| bootstrap.start(cx));
+        }
         let update_controller =
             cx.new(|_| UpdateController::with_ports(services.app_updater.clone(), tools.clone()));
-        update_controller.update(cx, |controller, cx| controller.check_background(window, cx));
+        if background_checks {
+            update_controller.update(cx, |controller, cx| controller.check_background(window, cx));
+        }
         let update_subscription = cx.observe(&update_controller, |_, _, cx| cx.notify());
         let tools_for_versions = tools.clone();
         let view_for_versions = cx.entity().downgrade();
@@ -155,7 +169,10 @@ impl AppView {
                 })
                 .await;
             let _ = view_for_versions.update(cx, |view, cx| {
-                view.tool_versions = versions;
+                view.tool_versions = versions.clone();
+                if let Some(page) = &view.settings_page {
+                    page.update(cx, |page, cx| page.set_tool_versions(versions.clone(), cx));
+                }
                 cx.notify();
             });
         })
@@ -267,19 +284,19 @@ impl AppView {
                 cx,
             )
         });
-        let quick_subscription = cx.subscribe(&quick_download, |this, _, event, cx| {
-            match event {
-                QuickDownloadEvent::OpenBatch => {
-                    this.view_model
-                        .update(cx, |model, _| model.set_page(Page::Batch));
+        let quick_subscription =
+            cx.subscribe_in(&quick_download, window, |this, _, event, window, cx| {
+                match event {
+                    QuickDownloadEvent::OpenBatch => {
+                        this.view_model
+                            .update(cx, |model, _| model.set_page(Page::Batch));
+                    }
+                    QuickDownloadEvent::OpenSettings => {
+                        this.open_settings_dialog(SettingsSection::General, window, cx);
+                    }
                 }
-                QuickDownloadEvent::OpenSettings => {
-                    this.view_model
-                        .update(cx, |model, _| model.set_page(Page::Settings));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            });
         let settings_container = queue.read(cx).settings().container();
         let video_container_index =
             container_index(&Container::VIDEO, settings_container, DEFAULT_CONTAINER);
@@ -632,6 +649,10 @@ impl AppView {
                 self.services.clone(),
                 data,
                 self.settings_save_sender.clone(),
+                self.update_controller.clone(),
+                self.view_model.clone(),
+                self.tool_versions.clone(),
+                SettingsSection::General,
                 window,
                 cx,
             )
@@ -682,6 +703,30 @@ impl AppView {
             .update(cx, |controller, cx| controller.check_manually(window, cx));
     }
 
+    /// 設定ダイアログを開く。About アイコンからは About を選択状態で開く。
+    fn open_settings_dialog(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        self.ensure_settings_page(window, cx);
+        let Some(page) = self.settings_page.clone() else {
+            return;
+        };
+        page.update(cx, |page, cx| page.select_section(section, cx));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .p_0()
+                .width(px(980.))
+                .centered()
+                .child(div().h(px(640.)).child(page.clone()))
+        });
+    }
+
     fn is_updating(&self, cx: &Context<Self>) -> bool {
         let controller = self.update_controller.read(cx);
         controller.is_installing() || controller.is_library_installing()
@@ -709,24 +754,6 @@ impl AppView {
         });
     }
 
-    fn open_app_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_start_update(window, cx) {
-            return;
-        }
-        self.update_controller.update(cx, |controller, cx| {
-            controller.open_app_update_dialog(window, cx)
-        });
-    }
-
-    fn open_library_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_start_update(window, cx) {
-            return;
-        }
-        self.update_controller.update(cx, |controller, cx| {
-            controller.open_library_update_dialog(window, cx)
-        });
-    }
-
     fn install_dialog_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_start_update(window, cx) {
             return;
@@ -734,22 +761,6 @@ impl AppView {
         self.update_controller.update(cx, |controller, cx| {
             controller.install_dialog_updates(window, cx)
         });
-    }
-
-    fn retry_app_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_start_update(window, cx) {
-            return;
-        }
-        self.update_controller
-            .update(cx, |controller, cx| controller.retry_app(window, cx));
-    }
-
-    fn retry_library_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_start_update(window, cx) {
-            return;
-        }
-        self.update_controller
-            .update(cx, |controller, cx| controller.retry_libraries(window, cx));
     }
 
     fn retry_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1513,15 +1524,6 @@ impl AppView {
                 page,
                 cx,
             ))
-            .child(self.nav_button(
-                "nav-settings",
-                Page::Settings,
-                t("設定"),
-                IconName::Settings2,
-                page,
-                cx,
-            ))
-            .child(self.nav_button("nav-about", Page::About, "About", IconName::Info, page, cx))
     }
 
     fn nav_button(
@@ -1552,9 +1554,6 @@ impl AppView {
         let changed = self.page(cx) != target;
         if changed {
             self.set_page(target, cx);
-        }
-        if changed && target == Page::Settings {
-            self.ensure_settings_page(window, cx);
         }
         if changed && target == Page::Quick {
             self.quick_download
@@ -1592,285 +1591,6 @@ impl AppView {
         self.quick_download.clone().into_any_element()
     }
 
-    fn render_about_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let yt_dlp_version = self.tool_versions[0]
-            .clone()
-            .unwrap_or_else(|| t("未取得").to_string());
-        let ffmpeg_version = self.tool_versions[1]
-            .clone()
-            .unwrap_or_else(|| t("未取得").to_string());
-        let deno_version = self.tool_versions[2]
-            .clone()
-            .unwrap_or_else(|| t("未取得").to_string());
-        let (update_state, library_state, checking, installing) = {
-            let controller = self.update_controller.read(cx);
-            (
-                controller.state().clone(),
-                controller.library_state().clone(),
-                controller.is_checking() || controller.is_library_checking(),
-                controller.is_installing() || controller.is_library_installing(),
-            )
-        };
-        // 更新の確認とインストールを1つのボタンに統合する。位置は従来の
-        // インストールボタンがあった操作行に固定する。
-        let update_action = match &update_state {
-            UpdateState::Available(_) => Button::new("install-app-update-about")
-                .primary()
-                .flex_1()
-                .label(t("インストール"))
-                .disabled(checking || installing)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_app_update_dialog(window, cx);
-                })),
-            _ => Button::new("check-update")
-                .flex_1()
-                .label(t("アップデートを確認"))
-                .loading(checking)
-                .disabled(checking || installing)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.check_for_updates(window, cx);
-                })),
-        };
-        let relaunch_action = match &update_state {
-            UpdateState::Installed { .. } => Some(
-                Button::new("relaunch-app-update-about")
-                    .success()
-                    .flex_1()
-                    .label(t("再起動"))
-                    .disabled(self.running(cx) || checking || installing)
-                    .tooltip(t("ダウンロード中は再起動できません"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.update_controller
-                            .update(cx, |controller, cx| controller.relaunch(window, cx));
-                    })),
-            ),
-            UpdateState::Failed(_) => Some(
-                Button::new("retry-app-update-about")
-                    .flex_1()
-                    .label(t("再実行"))
-                    .disabled(checking || installing)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.retry_app_update(window, cx);
-                    })),
-            ),
-            _ => None,
-        };
-        let library_update_action = match &library_state {
-            LibraryUpdateState::Available(_) => Some(
-                Button::new("install-library-update-about")
-                    .primary()
-                    .flex_1()
-                    .label(t("インストール"))
-                    .disabled(checking || installing)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_library_update_dialog(window, cx);
-                    })),
-            ),
-            LibraryUpdateState::Failed(_) => Some(
-                Button::new("retry-library-update-about")
-                    .flex_1()
-                    .label(t("再実行"))
-                    .disabled(checking || installing)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.retry_library_update(window, cx);
-                    })),
-            ),
-            _ => None,
-        };
-        h_flex().size_full().justify_center().child(
-            div()
-                .id("about-scroll")
-                .w_full()
-                .max_w(px(680.))
-                .h_full()
-                .overflow_y_scroll()
-                .child(
-                    v_flex()
-                        .gap_6()
-                        .px_6()
-                        .py_8()
-                        .child(about_section(
-                            t("アプリケーション"),
-                            v_flex()
-                                .gap_2()
-                                .child(
-                                    v_flex()
-                                        .items_start()
-                                        .gap_2()
-                                        .child(
-                                            img("images/icon-tree-01.png")
-                                                .w(px(72.))
-                                                .h(px(80.))
-                                                .object_fit(ObjectFit::Contain),
-                                        )
-                                        .child(
-                                            div().text_xl().font_semibold().child(APP_DISPLAY_NAME),
-                                        ),
-                                )
-                                .child(about_row(t("バージョン"), APP_VERSION.to_string(), cx))
-                                .child(about_row(
-                                    "GitHub",
-                                    Link::new("about-github")
-                                        .href("https://github.com/treetips/tree-movie-downloader")
-                                        .child("https://github.com/treetips/tree-movie-downloader"),
-                                    cx,
-                                ))
-                                .child(about_row(
-                                    "Copyright",
-                                    "Copyright @2026 treetips555",
-                                    cx,
-                                ))
-                                .child(about_row("yt-dlp", yt_dlp_version, cx))
-                                .child(about_row("ffmpeg", ffmpeg_version, cx))
-                                .child(about_row("Deno", deno_version, cx)),
-                            cx,
-                        ))
-                        .child(Separator::horizontal())
-                        .child(about_section(
-                            t("アップデート"),
-                            v_flex()
-                                .gap_4()
-                                .child(
-                            h_flex()
-                                .w_full()
-                                .items_start()
-                                .gap_4()
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_2()
-                                        .child(div().text_sm().font_medium().child(t("アプリ更新")))
-                                        .children(match &update_state {
-                                    UpdateState::Idle => None,
-                                    UpdateState::Checking => Some(
-                                        Alert::info(
-                                            "about-app-update-alert",
-                                            t("アプリの更新を確認しています…"),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::UpToDate => Some(
-                                        Alert::success(
-                                            "about-app-update-alert",
-                                            t("アプリは最新です。"),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::CheckFailed(message) => Some(
-                                        Alert::error(
-                                            "about-app-update-alert",
-                                            tf!("アプリの更新を確認できませんでした。{}", message),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::Available(info) => Some(
-                                        Alert::warning(
-                                            "about-app-update-alert",
-                                            app_update_available_message(&info.version),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::Installing(phase) => Some(
-                                        Alert::info(
-                                            "about-app-update-alert",
-                                            tf!("アプリをインストール中: {}", phase.label()),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::Installed { .. } => Some(
-                                        Alert::success(
-                                            "about-app-update-alert",
-                                            t(APP_UPDATE_COMPLETED_MESSAGE),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    UpdateState::Failed(message) => Some(
-                                        Alert::error(
-                                            "about-app-update-alert",
-                                            tf!("アプリのインストールに失敗しました。{}", message),
-                                        )
-                                        .w_full(),
-                                    ),
-                                }),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .child(div().text_sm().font_medium().child(t("ライブラリ更新")))
-                                    .children(match &library_state {
-                                    LibraryUpdateState::Idle => None,
-                                    LibraryUpdateState::Checking => Some(
-                                        Alert::info(
-                                            "about-library-update-alert",
-                                            t("ライブラリの更新を確認しています…"),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    LibraryUpdateState::UpToDate => Some(
-                                        Alert::success(
-                                            "about-library-update-alert",
-                                            t("ライブラリは最新です。"),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    LibraryUpdateState::CheckFailed(message) => Some(
-                                        Alert::error(
-                                            "about-library-update-alert",
-                                            tf!("ライブラリの更新を確認できませんでした。{}", message),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    LibraryUpdateState::Available(entries) => Some(
-                                        Alert::warning(
-                                            "about-library-update-alert",
-                                            tf!(
-                                                "{} をアップデートできます。",
-                                                entries
-                                                    .iter()
-                                                    .map(|entry| format!(
-                                                        "{} {}",
-                                                        entry.name, entry.version
-                                                    ))
-                                                    .collect::<Vec<_>>()
-                                                    .join("、")
-                                            ),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    LibraryUpdateState::Installing(phase) => Some(
-                                        Alert::info(
-                                            "about-library-update-alert",
-                                            tf!("ライブラリをインストール中: {}", phase.label()),
-                                        )
-                                        .w_full(),
-                                    ),
-                                    LibraryUpdateState::Failed(message) => Some(
-                                        Alert::error(
-                                            "about-library-update-alert",
-                                            tf!("ライブラリのインストールに失敗しました。{}", message),
-                                        )
-                                        .w_full(),
-                                    ),
-                                }),
-                            )
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(update_action)
-                                .children(library_update_action)
-                                .children(relaunch_action),
-                        ),
-                            cx,
-                        )),
-                ),
-        )
-    }
-
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         TitleBar::new().child(
             h_flex()
@@ -1886,10 +1606,26 @@ impl AppView {
                 .child(div().text_sm().font_semibold().child(APP_DISPLAY_NAME))
                 .child(div().flex_1())
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!("v{}", APP_VERSION)),
+                    Button::new("title-settings")
+                        .ghost()
+                        .icon(IconName::Settings2)
+                        .tooltip(t("設定"))
+                        .accessibility_label(t("設定"))
+                        .disabled(!self.settings_ready)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings_dialog(SettingsSection::General, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("title-about")
+                        .ghost()
+                        .icon(IconName::Info)
+                        .tooltip("About")
+                        .accessibility_label("About")
+                        .disabled(!self.settings_ready)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings_dialog(SettingsSection::About, window, cx);
+                        })),
                 ),
         )
     }
@@ -2765,41 +2501,6 @@ pub(crate) fn app_update_available_message(version: &str) -> String {
     tf!("アプリを v{} にアップデートできます。", version)
 }
 
-fn about_section(name: &'static str, content: impl IntoElement, cx: &App) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap_6()
-        .child(
-            div()
-                .w_24()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .text_sm()
-                .font_medium()
-                .text_color(cx.theme().muted_foreground)
-                .child(name),
-        )
-        .child(div().flex_1().min_w_0().child(content))
-}
-
-fn about_row(label: &'static str, value: impl IntoElement, cx: &App) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap_4()
-        .child(
-            div()
-                .w_24()
-                .flex_shrink_0()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().text_sm().child(value))
-}
-
 impl AppView {
     fn start_wallpaper_load(&mut self, source: WallpaperSource, cx: &mut Context<Self>) {
         self.wallpaper_previous_image = self.wallpaper_image.take();
@@ -2808,14 +2509,6 @@ impl AppView {
         self.wallpaper_generation = self.wallpaper_generation.wrapping_add(1);
         let generation = self.wallpaper_generation;
 
-        let bundled_bytes = match &source {
-            WallpaperSource::Bundled(name) => cx
-                .asset_source()
-                .load(&format!("images/wallpaper/{name}"))
-                .ok()
-                .flatten(),
-            WallpaperSource::User(_) => None,
-        };
         let decoder = self.wallpaper_decoder.clone();
         let wallpaper = self.wallpaper.clone();
         let view = cx.entity().downgrade();
@@ -2824,13 +2517,8 @@ impl AppView {
             let source_for_check = source.clone();
             let data = cx
                 .background_spawn(async move {
-                    let data = if let Some(bytes) = bundled_bytes {
-                        decoder.decode_standard(&bytes)
-                    } else if let WallpaperSource::User(path) = &source_for_load {
-                        decoder.decode_user(path)
-                    } else {
-                        Err(t("壁紙画像を読み込めませんでした。").to_string())
-                    };
+                    let WallpaperSource::User(path) = &source_for_load;
+                    let data = decoder.decode_user(path);
                     data.map(wallpaper_image_from_data)
                 })
                 .await;
@@ -2908,7 +2596,7 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (total, completed, failed, skipped, overall, active_count, active_url, finished) = {
             let model = self.queue.read(cx);
             let active = model.active_item();
@@ -2927,10 +2615,6 @@ impl Render for AppView {
         let empty = total == 0;
         let page = self.page(cx);
         let tools_ready = self.tools_ready(cx);
-        if page == Page::Settings && self.settings_page.is_none() {
-            self.ensure_settings_page(window, cx);
-        }
-
         let page_content: AnyElement = match page {
             Page::Batch => self
                 .render_batch_page(
@@ -2938,19 +2622,6 @@ impl Render for AppView {
                 )
                 .into_any_element(),
             Page::Quick => self.render_quick_page(cx),
-            Page::Settings => {
-                if let Some(page) = &self.settings_page {
-                    page.clone().into_any_element()
-                } else {
-                    v_flex()
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .child(t("設定を読み込んでいます…"))
-                        .into_any_element()
-                }
-            }
-            Page::About => self.render_about_page(cx).into_any_element(),
         };
 
         let wallpaper = self.wallpaper.read(cx).clone();
@@ -3105,5 +2776,115 @@ impl Render for AppView {
                     cx,
                 ))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use gpui_kit::component::TitleBar;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{App, AppContext as _, Entity, TestAppContext};
+
+    use super::{AppView, load_settings_data};
+    use crate::presentation::settings::page::SettingsSection;
+
+    /// 設定の保存先だけを一時ディレクトリへ差し替えたサービスを用意する。
+    /// 環境変数HOMEには触れないため、他のテストと競合しない。
+    fn isolated_services() -> crate::application::services::AppServices {
+        let mut services = crate::composition::build_services();
+        let dir = std::env::temp_dir().join("tree-movie-downloader-ui-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test settings dir");
+        services.settings = std::sync::Arc::new(
+            crate::infrastructure::settings::JsonSettingsStore::with_path(
+                dir.join("settings.json"),
+            ),
+        );
+        services
+    }
+
+    fn current_section(cx: &App, view: &Entity<AppView>) -> Option<SettingsSection> {
+        view.read(cx)
+            .settings_page
+            .as_ref()
+            .map(|page| page.read(cx).section())
+    }
+
+    #[gpui_kit::test]
+    fn settings_dialog_opens_and_switches_sections(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let services = isolated_services();
+        let options = gpui_kit::WindowOptions {
+            window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds::new(
+                gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+                gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(820.)),
+            ))),
+            ..TitleBar::window_options()
+        };
+        let (handle, view) = cx.update(|cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                let view = cx.new(|cx| AppView::new_inner(window, services, false, cx));
+                // 非同期の初期設定読み込みを待たずに、同期適用して対話可能にする。
+                view.update(cx, |view, cx| {
+                    let data = load_settings_data(&view.services);
+                    view.apply_startup_settings(data, window, cx);
+                });
+                view
+            })
+            .expect("open test window")
+        });
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("settings-nav-about").is_none(),
+                "dialog starts closed"
+            );
+
+            // Aboutアイコンから開くとAboutが選択状態になる。
+            window.click("title-about", cx);
+            assert!(
+                window
+                    .try_find("settings-nav-about")
+                    .is_some_and(|found| found.visible()),
+                "settings dialog opens"
+            );
+            assert_eq!(current_section(cx, &view), Some(SettingsSection::About));
+
+            // サイドナビで基本設定へ切り替えるとAbout内容が消える。
+            window.click("settings-nav-general", cx);
+            assert_eq!(current_section(cx, &view), Some(SettingsSection::General));
+
+            // サイドナビ最下段のAboutでAboutへ戻れる。
+            window.click("settings-nav-about", cx);
+            assert_eq!(current_section(cx, &view), Some(SettingsSection::About));
+
+            // Escapeで閉じ、設定アイコンからは基本設定が選択状態で開く。
+            window.press("escape", cx);
+            assert!(
+                window.try_find("settings-nav-about").is_none(),
+                "dialog closed by escape"
+            );
+            window.click("title-settings", cx);
+            assert!(
+                window
+                    .try_find("settings-nav-about")
+                    .is_some_and(|found| found.visible()),
+                "settings dialog reopens"
+            );
+            assert_eq!(current_section(cx, &view), Some(SettingsSection::General));
+
+            // 背景画像フォルダの「反映」で一覧を再読み込みしても対話を続けられる。
+            window.click("refresh-wallpapers", cx);
+            assert!(
+                window
+                    .try_find("settings-nav-about")
+                    .is_some_and(|found| found.visible()),
+                "dialog stays open after wallpaper refresh"
+            );
+            assert_eq!(current_section(cx, &view), Some(SettingsSection::General));
+        })
+        .expect("update test window");
     }
 }

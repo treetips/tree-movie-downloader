@@ -133,7 +133,7 @@ impl DownloadScheduler {
             cookies_from_browser,
             retries: queue.settings().retries().max(1),
             single_item: item.is_single_item(),
-            force,
+            force: force || item.timed_out(),
         })
     }
 
@@ -336,6 +336,50 @@ mod tests {
             .plan_start(Site::Other, None, false, &queue, &settings, None)
             .expect("failed item");
         assert_eq!(task.id, first);
+    }
+
+    #[test]
+    fn timed_out_failed_item_plans_a_forced_restart() {
+        let mut timed_out_queue = queue();
+        let first = timed_out_queue
+            .add_single_url(
+                "https://example.com/first",
+                DEFAULT_QUALITY,
+                DEFAULT_AUDIO,
+                DEFAULT_CONTAINER,
+                "/tmp",
+            )
+            .expect("add first");
+        timed_out_queue.fail_item(
+            first,
+            format!(
+                "yt-dlpが180秒間{}しました。",
+                crate::domain::download::IDLE_TIMEOUT_MESSAGE
+            ),
+        );
+        let scheduler = DownloadScheduler::default();
+        let settings = AppSettings::default();
+
+        let task = scheduler
+            .plan_start(Site::Other, None, false, &timed_out_queue, &settings, None)
+            .expect("timed out item");
+        assert!(task.force, "timeout failure resumes instead of skipping");
+
+        let mut other_queue = queue();
+        let first = other_queue
+            .add_single_url(
+                "https://example.com/first",
+                DEFAULT_QUALITY,
+                DEFAULT_AUDIO,
+                DEFAULT_CONTAINER,
+                "/tmp",
+            )
+            .expect("add first");
+        other_queue.fail_item(first, "failed");
+        let task = scheduler
+            .plan_start(Site::Other, None, false, &other_queue, &settings, None)
+            .expect("failed item");
+        assert!(!task.force);
     }
 
     #[test]

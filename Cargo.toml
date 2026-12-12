@@ -28,6 +28,9 @@ image = { version = "0.25", default-features = false, features = [
     "webp",
 ] }
 
+[dev-dependencies]
+gpui-kit = { version = "0.12", features = ["test-support"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [

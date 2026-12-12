@@ -268,7 +268,6 @@ impl ShuffleInterval {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WallpaperSource {
-    Bundled(String),
     User(PathBuf),
 }
 
@@ -355,6 +354,7 @@ pub struct AppSettings {
     pub wallpaper_random: bool,
     pub wallpaper_interval: ShuffleInterval,
     pub wallpaper_opacity: f32,
+    pub wallpaper_folder: Option<String>,
     pub background_color: Option<String>,
     pub filename_template: String,
     pub destinations: Vec<String>,
@@ -400,6 +400,7 @@ impl Default for AppSettings {
             wallpaper_random: false,
             wallpaper_interval: ShuffleInterval::default(),
             wallpaper_opacity: 1.0,
+            wallpaper_folder: None,
             background_color: None,
             filename_template: DEFAULT_FILENAME_TEMPLATE.to_string(),
             destinations: Vec::new(),
@@ -467,7 +468,7 @@ mod tests {
             font_scale: FontScale::Large,
             play_sound: true,
             success_random: true,
-            wallpaper: Some("bundled:wallpaper1.jpg".into()),
+            wallpaper: Some("user:/tmp/wallpaper.jpg".into()),
             wallpaper_opacity: 0.5,
             background_color: Some("#1E1E1E".into()),
             filename_template: "custom-${title}.${ext}".into(),
@@ -491,7 +492,7 @@ mod tests {
         assert!(restored.success_random);
         assert_eq!(
             restored.wallpaper.as_deref(),
-            Some("bundled:wallpaper1.jpg")
+            Some("user:/tmp/wallpaper.jpg")
         );
         assert_eq!(restored.wallpaper_opacity, 0.5);
         assert_eq!(restored.background_color.as_deref(), Some("#1E1E1E"));
