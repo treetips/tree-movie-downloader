@@ -255,6 +255,7 @@ impl DownloadManager {
                     existing.id,
                     &existing.path,
                     existing.size.as_deref(),
+                    existing.height,
                 );
             }
             cx.emit(QueueEvent::Changed);
@@ -526,10 +527,16 @@ impl DownloadManager {
                         title,
                         thumbnail_url,
                         size,
+                        height,
                     } => {
                         let generation = queue.update(cx, |model, cx| {
                             model.set_item_metadata(id, title.as_deref(), thumbnail_url.as_deref());
-                            model.skip_already_downloaded_with_size(id, &path, size.as_deref());
+                            model.skip_already_downloaded_with_size(
+                                id,
+                                &path,
+                                size.as_deref(),
+                                height,
+                            );
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
                             model.thumbnail_generation(id)

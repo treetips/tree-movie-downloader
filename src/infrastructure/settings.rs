@@ -290,10 +290,17 @@ fn load_from(path: &Path) -> AppSettings {
 }
 
 fn save_to(path: &Path, settings: &AppSettings) -> std::io::Result<()> {
+    write_json_atomic(path, settings)
+}
+
+pub(crate) fn write_json_atomic<T: serde::Serialize>(
+    path: &Path,
+    value: &T,
+) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let json = serde_json::to_string_pretty(settings)?;
+    let json = serde_json::to_string_pretty(value)?;
     static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
     let nonce = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
     let timestamp = SystemTime::now()

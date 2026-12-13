@@ -547,6 +547,27 @@ pub enum ItemStatus {
 }
 
 impl ItemStatus {
+    pub const ALL: [Self; 6] = [
+        Self::Queued,
+        Self::Downloading,
+        Self::Paused,
+        Self::Completed,
+        Self::Failed,
+        Self::Skipped,
+    ];
+
+    /// セッション保存のインデックス。並び順は保存形式の一部として変更しない。
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|status| *status == self)
+            .unwrap_or(0)
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::Queued)
+    }
+
     /// 開始できる状態か（待機中・一時停止・失敗）。開始前に失敗は待機中へ戻す。
     pub fn is_startable(self) -> bool {
         matches!(self, Self::Queued | Self::Paused | Self::Failed)

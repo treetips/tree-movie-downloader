@@ -65,6 +65,8 @@ pub(crate) enum DownloadEvent {
         title: Option<String>,
         thumbnail_url: Option<String>,
         size: Option<String>,
+        /// 実ファイルの映像の高さ。取得できない場合は None。
+        height: Option<u32>,
     },
     Metadata {
         id: u64,
@@ -148,6 +150,8 @@ pub(crate) struct ExistingFile {
     /// ファイル名から推定した表示用タイトル。
     pub(crate) title: Option<String>,
     pub(crate) size: Option<String>,
+    /// 実ファイルの映像の高さ。取得できない場合は None。
+    pub(crate) height: Option<u32>,
 }
 
 /// yt-dlp など、ダウンロードを実行する外部処理の port。
@@ -203,6 +207,7 @@ mod tests {
             title: None,
             thumbnail_url: None,
             size: None,
+            height: None,
         }));
         assert!(is_terminal_event(&DownloadEvent::Cancelled { id: 1 }));
         assert!(!is_terminal_event(&DownloadEvent::Progress {
