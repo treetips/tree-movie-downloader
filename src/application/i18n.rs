@@ -662,6 +662,8 @@ fn english(japanese: &str) -> &str {
         "{} は既に実行中です。" => "{} is already running.",
         "ダウンロード完了: {}" => "Download complete: {}",
         "ダウンロード失敗: {}" => "Download failed: {}",
+        "目標" => "Target",
+        "実際" => "Actual",
         "画質" => "Quality",
         "映像コンテナ" => "Video container",
         "音声コンテナ" => "Audio container",

@@ -491,9 +491,20 @@ impl DownloadManager {
                             cx.notify();
                         });
                     }
-                    DownloadEvent::Completed { id, path, size, .. } => {
+                    DownloadEvent::Completed {
+                        id,
+                        path,
+                        size,
+                        height,
+                        ..
+                    } => {
                         queue.update(cx, |model, cx| {
-                            model.complete_item_with_size(id, path.as_deref(), size.as_deref());
+                            model.complete_item_with_size(
+                                id,
+                                path.as_deref(),
+                                size.as_deref(),
+                                height,
+                            );
                             cx.emit(QueueEvent::Changed);
                             cx.notify();
                         });

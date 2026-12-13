@@ -36,13 +36,13 @@ use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 use crate::presentation::flowing_light_button::FlowingLightFrame;
 
 const W_STATUS: f32 = 72.;
-const W_URL: f32 = 240.;
-const W_QUALITY: f32 = 92.;
-const W_CONTAINER: f32 = 92.;
-const W_VIDEO_CODEC: f32 = 96.;
-const W_AUDIO_CONTAINER: f32 = 96.;
-const W_AUDIO_CODEC: f32 = 96.;
-const W_DESTINATION: f32 = 132.;
+const W_URL: f32 = 210.;
+const W_QUALITY: f32 = 132.;
+const W_CONTAINER: f32 = 132.;
+const W_VIDEO_CODEC: f32 = 152.;
+const W_AUDIO_CONTAINER: f32 = 140.;
+const W_AUDIO_CODEC: f32 = 152.;
+const W_DESTINATION: f32 = 156.;
 const W_PROGRESS: f32 = 88.;
 /// 「444.9 KB」と「/ 444.9 KB」を2行で折り返さずに表示できる幅。
 const W_SIZE: f32 = 76.;
@@ -478,8 +478,11 @@ fn queue_row(
     let row_height = if video_custom || audio_custom {
         px(216.)
     } else {
-        px(54.)
+        px(66.)
     };
+    let (quality_actual_label, quality_mismatch) = quality_actual(&item);
+    let (container_actual_label, container_mismatch) = container_actual(&item, false);
+    let (audio_container_actual_label, audio_container_mismatch) = container_actual(&item, true);
     let actions = ItemActions::new(
         running,
         updating,
@@ -499,11 +502,21 @@ fn queue_row(
         .child(cell(status_cell(&item, cx), W_STATUS))
         .child(flexible_cell(url_cell(&item, cx), W_URL))
         .child(cell(
-            quality_menu(row_model.clone(), &item, access, cx),
+            target_actual_cell(
+                quality_menu(row_model.clone(), &item, access, cx),
+                quality_actual_label,
+                quality_mismatch,
+                cx,
+            ),
             W_QUALITY,
         ))
         .child(cell(
-            container_menu(row_model.clone(), &item, access, cx),
+            target_actual_cell(
+                container_menu(row_model.clone(), &item, access, cx),
+                container_actual_label,
+                container_mismatch,
+                cx,
+            ),
             W_CONTAINER,
         ))
         .child(cell(
@@ -511,7 +524,12 @@ fn queue_row(
             W_VIDEO_CODEC,
         ))
         .child(cell(
-            audio_container_menu(row_model.clone(), &item, access, cx),
+            target_actual_cell(
+                audio_container_menu(row_model.clone(), &item, access, cx),
+                audio_container_actual_label,
+                audio_container_mismatch,
+                cx,
+            ),
             W_AUDIO_CONTAINER,
         ))
         .child(cell(
@@ -615,21 +633,25 @@ fn bulk_header(
         .gap_1()
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .text_xs()
                 .font_medium()
                 .text_color(cx.theme().foreground)
                 .child(label),
         )
         .child(
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .label(t("一括"))
-                .icon(IconName::ChevronDown)
-                .tooltip(t("このサイトの待機中の行を一括で変更"))
-                .accessibility_label(t("このサイトの待機中の行を一括で変更"))
-                .disabled(!enabled)
-                .dropdown_menu(menu),
+            div().flex_shrink_0().child(
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .label(t("一括"))
+                    .icon(IconName::ChevronDown)
+                    .tooltip(t("このサイトの待機中の行を一括で変更"))
+                    .accessibility_label(t("このサイトの待機中の行を一括で変更"))
+                    .disabled(!enabled)
+                    .dropdown_menu(menu),
+            ),
         )
         .into_any_element()
 }
@@ -1529,6 +1551,112 @@ fn read_only_value(label: impl Into<SharedString>, cx: &App) -> AnyElement {
         .text_color(cx.theme().foreground.opacity(0.75))
         .child(label.into())
         .into_any_element()
+}
+
+/// 目標を上段、実際を下段に表示するセル。
+fn target_actual_cell(
+    target: AnyElement,
+    actual: SharedString,
+    mismatch: bool,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .justify_center()
+        .gap_0p5()
+        .w_full()
+        .min_w_0()
+        .child(target_actual_line(t("目標"), target, cx))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(actual_label_cell(t("実際"), cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(if mismatch {
+                            cx.theme().warning
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(actual),
+                ),
+        )
+        .into_any_element()
+}
+
+fn target_actual_line(label: &'static str, target: AnyElement, cx: &App) -> AnyElement {
+    h_flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .child(actual_label_cell(label, cx))
+        .child(div().flex_1().min_w_0().child(target))
+        .into_any_element()
+}
+
+fn actual_label_cell(label: &'static str, cx: &App) -> AnyElement {
+    div()
+        .whitespace_nowrap()
+        .flex_shrink_0()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(label)
+        .into_any_element()
+}
+
+/// 実際の画質。目標の上限を超える高さの場合は不一致として表示する。
+fn quality_actual(item: &QueueItem) -> (SharedString, bool) {
+    if item.quality() == Quality::AudioOnly {
+        let is_audio = item
+            .actual_container()
+            .is_some_and(|container| container.is_audio());
+        return (
+            SharedString::from(if is_audio { t("映像なし") } else { "—" }),
+            false,
+        );
+    }
+    match item.actual_height() {
+        Some(height) => {
+            let mismatch = item
+                .quality()
+                .max_height()
+                .is_some_and(|max_height| height > max_height);
+            (SharedString::from(format!("{height}p")), mismatch)
+        }
+        None => (SharedString::from("—"), false),
+    }
+}
+
+/// 実際のコンテナ。対象の画質でない列は — とする。
+fn container_actual(item: &QueueItem, audio: bool) -> (SharedString, bool) {
+    let applicable = if audio {
+        item.quality() == Quality::AudioOnly
+    } else {
+        item.quality() != Quality::AudioOnly
+    };
+    if !applicable {
+        return (SharedString::from("—"), false);
+    }
+    let Some(actual_label) = item.actual_container_label() else {
+        return (SharedString::from("—"), false);
+    };
+    let target = if audio {
+        item.audio_container()
+    } else {
+        item.container()
+    };
+    match item.actual_container() {
+        Some(container) => (
+            SharedString::from(t(container.label())),
+            container != target,
+        ),
+        None => (SharedString::from(actual_label), true),
+    }
 }
 
 fn folder_label(path: &str) -> SharedString {
