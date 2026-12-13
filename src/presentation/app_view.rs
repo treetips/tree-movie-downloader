@@ -18,7 +18,7 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     progress::{Progress, ProgressCircle},
-    select::{SearchableVec, Select, SelectEvent, SelectState},
+    select::{SearchableVec, Select, SelectState},
     separator::Separator,
     spinner::Spinner,
     status_bar::StatusBar,
@@ -29,6 +29,7 @@ use gpui_kit::*;
 
 use crate::application::files::FileLauncher;
 use crate::application::services::AppServices;
+use crate::application::session::{SessionDialogState, SessionSnapshot};
 use crate::application::settings::{
     StagedSettings, apply_download_settings, normalize_destinations, resolve_audio_priority,
     resolve_video_priority,
@@ -91,6 +92,11 @@ pub struct AppView {
     _settings_save_task: Task<()>,
     window_size_save_task: Option<Task<()>>,
     services: AppServices,
+    session_save_sender: smol::channel::Sender<SessionSnapshot>,
+    _session_save_task: Task<()>,
+    add_dialog: Option<SessionDialogState>,
+    add_dialog_restored: bool,
+    add_dialog_opened: bool,
     url_input: Entity<TextareaState>,
     add_quality: Entity<SelectState<Vec<&'static str>>>,
     add_video_container: Entity<SelectState<Vec<&'static str>>>,
@@ -198,6 +204,43 @@ impl AppView {
             }
         });
         let queue = cx.new(|_| QueueModel::new(services.default_destination.clone()));
+        // 前回のダウンロード状態を復元する（取得中だった行は一時停止で戻る）。
+        let mut saved_session_json: Option<String> = None;
+        let mut add_dialog: Option<SessionDialogState> = None;
+        if let Some(snapshot) = services.session.load() {
+            queue.update(cx, |model, _| model.restore(&snapshot));
+            add_dialog = snapshot.dialog.clone();
+            saved_session_json = serde_json::to_string(&queue.read(cx).snapshot()).ok();
+        }
+        let add_dialog_restored = add_dialog.is_some();
+        let session_store = services.session.clone();
+        let (session_save_sender, session_save_receiver) =
+            smol::channel::unbounded::<SessionSnapshot>();
+        let session_store_for_save = session_store.clone();
+        let mut last_saved_session_json = saved_session_json;
+        let session_save_task = cx.spawn_in(window, async move |_, cx| {
+            while let Ok(mut snapshot) = session_save_receiver.recv().await {
+                while let Ok(newer) = session_save_receiver.try_recv() {
+                    snapshot = newer;
+                }
+                let Ok(json) = serde_json::to_string(&snapshot) else {
+                    continue;
+                };
+                if last_saved_session_json.as_deref() == Some(json.as_str()) {
+                    continue;
+                }
+                let store = session_store_for_save.clone();
+                match cx
+                    .background_spawn(async move { store.save(&snapshot) })
+                    .await
+                {
+                    Ok(()) => last_saved_session_json = Some(json),
+                    Err(error) => {
+                        eprintln!("セッションの保存に失敗しました: {error}");
+                    }
+                }
+            }
+        });
         let running = queue.read(cx).active_item().is_some();
         let view_model = cx.new(|_| AppViewModel::new(running));
         let url_input = cx.new(|cx| {
@@ -326,31 +369,49 @@ impl AppView {
             .searchable(true)
         });
 
-        let subscription = cx.subscribe(&queue, |this, _, _: &QueueEvent, cx| {
+        if let Some(dialog) = &add_dialog {
+            url_input.update(cx, |state, cx| {
+                state.set_value(dialog.url.clone(), window, cx);
+            });
+            let selections: [(&Entity<SelectState<Vec<&'static str>>>, usize); 5] = [
+                (&add_quality, dialog.quality.min(Quality::ALL.len() - 1)),
+                (
+                    &add_video_container,
+                    dialog.video_container.min(Container::VIDEO.len() - 1),
+                ),
+                (
+                    &add_video_codec,
+                    dialog.video_codec.min(VideoCodecPreset::ALL.len() - 1),
+                ),
+                (
+                    &add_audio_container,
+                    dialog.audio_container.min(Container::AUDIO.len() - 1),
+                ),
+                (
+                    &add_audio_codec,
+                    dialog.audio_codec.min(AudioCodecPreset::ALL.len() - 1),
+                ),
+            ];
+            for (select, row) in selections {
+                select.update(cx, |state, cx| {
+                    state.set_selected_index(Some(IndexPath::new(row)), window, cx);
+                });
+            }
+        }
+        let subscription = cx.subscribe(&queue, move |this, queue_entity, event, cx| {
             let running = this.queue.read(cx).active_item().is_some();
             this.view_model
                 .update(cx, |model, _| model.set_running(running));
+            if matches!(event, QueueEvent::Changed) {
+                let mut snapshot = queue_entity.read(cx).snapshot();
+                snapshot.dialog = this.add_dialog.clone();
+                let _ = this.session_save_sender.try_send(snapshot);
+            }
             cx.notify();
         });
 
         let wallpaper_subscription = cx.observe(&wallpaper, |_, _, cx| cx.notify());
         let downloads_subscription = cx.observe(&downloads, |_, _, cx| cx.notify());
-
-        let container_subscription = cx.subscribe_in(
-            &add_quality,
-            window,
-            |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
-                let SelectEvent::Confirm(Some(label)) = event else {
-                    return;
-                };
-                let quality = Quality::ALL
-                    .iter()
-                    .copied()
-                    .find(|quality| t(quality.label()) == *label)
-                    .unwrap_or(DEFAULT_QUALITY);
-                this.sync_add_container(quality, false, window, cx);
-            },
-        );
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -376,6 +437,11 @@ impl AppView {
             settings_save_sender,
             _settings_save_task: settings_save_task,
             window_size_save_task: None,
+            session_save_sender,
+            _session_save_task: session_save_task,
+            add_dialog,
+            add_dialog_restored,
+            add_dialog_opened: false,
             services,
             url_input,
             add_quality,
@@ -395,7 +461,6 @@ impl AppView {
             focus_handle,
             _subscriptions: vec![
                 subscription,
-                container_subscription,
                 wallpaper_subscription,
                 downloads_subscription,
                 quick_subscription,
@@ -448,7 +513,9 @@ impl AppView {
         });
         self.settings_data = Some(data);
         self.settings_ready = true;
-        self.sync_add_container(DEFAULT_QUALITY, true, window, cx);
+        if !self.add_dialog_restored {
+            self.sync_add_dialog_from_settings(window, cx);
+        }
         self.restart_wallpaper_shuffle(cx);
         self.persist_window_size(window, cx);
         cx.notify();
@@ -880,15 +947,7 @@ impl AppView {
             window.push_notification(Notification::warning(t("実行中はURLを追加できません")), cx);
             return;
         }
-        let (quality, _audio) = {
-            let settings = self.queue.read(cx).settings();
-            (settings.quality(), settings.audio())
-        };
-        self.add_quality.update(cx, |state, cx| {
-            state.set_selected_index(Some(IndexPath::new(quality.index())), window, cx);
-        });
-        self.sync_add_container(quality, true, window, cx);
-
+        // 画質・コンテナ・コーデックは前回の選択を保持する（リセットしない）。
         let destination_labels: Vec<SharedString> = self
             .queue
             .read(cx)
@@ -896,10 +955,28 @@ impl AppView {
             .iter()
             .map(SharedString::from)
             .collect();
+        let previous_row = self
+            .add_destination
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| index.row);
+        let restored_row = if !self.add_dialog_opened {
+            self.add_dialog.as_ref().and_then(|dialog| {
+                destination_labels
+                    .iter()
+                    .position(|label| *label == dialog.destination)
+            })
+        } else {
+            None
+        };
+        let selected_row = restored_row
+            .or_else(|| previous_row.filter(|row| *row < destination_labels.len()))
+            .unwrap_or(0);
+        self.add_dialog_opened = true;
         self.add_destination = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(destination_labels),
-                Some(IndexPath::new(0)),
+                Some(IndexPath::new(selected_row)),
                 window,
                 cx,
             )
@@ -1278,6 +1355,23 @@ impl AppView {
                                                 .cloned()
                                         })
                                         .unwrap_or_default();
+                                    confirm_view.update(cx, |this, _cx| {
+                                        this.add_dialog = Some(SessionDialogState {
+                                            quality: quality.index(),
+                                            video_container: Container::VIDEO
+                                                .iter()
+                                                .position(|container| *container == video_container)
+                                                .unwrap_or(0),
+                                            video_codec: video_priority_index,
+                                            audio_container: Container::AUDIO
+                                                .iter()
+                                                .position(|container| *container == audio_container)
+                                                .unwrap_or(0),
+                                            audio_codec: audio_priority_index,
+                                            destination: destination.clone(),
+                                            url: value.to_string(),
+                                        });
+                                    });
                                     let added = add_model.update(cx, |model, cx| {
                                         let added = model.add_urls_with(
                                             &value,
@@ -1319,17 +1413,12 @@ impl AppView {
         });
     }
 
-    /// 画質に合わせて、URL追加ダイアログのコンテナ選択肢を切り替える。
-    ///
-    /// `reset` が false のときは、同じ種類のコンテナを選んでいればそのまま引き継ぐ。
-    fn sync_add_container(
-        &mut self,
-        _quality: Quality,
-        _reset: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// 設定の既定値をURL追加ダイアログへ反映する（起動時の初期表示用）。
+    fn sync_add_dialog_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = *self.queue.read(cx).settings();
+        self.add_quality.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(settings.quality().index())), window, cx);
+        });
         let selected = container_index(&Container::VIDEO, settings.container(), DEFAULT_CONTAINER);
         let labels: Vec<&'static str> = Container::VIDEO.iter().map(|c| t(c.label())).collect();
         self.add_video_container.update(cx, |state, cx| {
@@ -2813,6 +2902,9 @@ mod tests {
             crate::infrastructure::settings::JsonSettingsStore::with_path(
                 dir.join("settings.json"),
             ),
+        );
+        services.session = std::sync::Arc::new(
+            crate::infrastructure::session::JsonSessionStore::with_path(dir.join("session.json")),
         );
         services
     }

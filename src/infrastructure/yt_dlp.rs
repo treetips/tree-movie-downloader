@@ -29,6 +29,8 @@ use crate::infrastructure::tools::{ToolPaths, is_executable_file};
 /// 出力がこの時間途切れたら、yt-dlpが固まったとみなして停止する。
 const IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// 実ファイルの高さ確認（ffprobe）の上限時間。
+const FILE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct YtDlpEngine;
 
@@ -100,6 +102,7 @@ struct ExistingDownload {
     path: String,
     title: Option<String>,
     thumbnail_url: Option<String>,
+    height: Option<u32>,
 }
 fn is_video_with_playlist(url: &str) -> bool {
     if !url.contains("list=") {
@@ -343,6 +346,7 @@ fn run_worker(
             title: existing.title,
             thumbnail_url: existing.thumbnail_url,
             size,
+            height: existing.height,
         });
         return;
     }
@@ -763,6 +767,7 @@ fn already_downloaded_path(
     let path = find_file_with_id(&destination, &id)?;
 
     Some(ExistingDownload {
+        height: probe_actual_height(&path),
         path: path.display().to_string(),
         title: metadata_value(entry.title.as_deref()),
         thumbnail_url: metadata_value(entry.thumbnail.as_deref()),
@@ -895,6 +900,55 @@ fn actual_height_value(value: Option<&serde_json::Value>) -> Option<u32> {
     height.filter(|height| *height > 0)
 }
 
+/// 実ファイルの映像ストリームの高さを ffprobe で確認する。
+///
+/// ファイル名の表記はズレている場合があるため、スキップ行の実際の画質にはこちらを使う。
+/// ffprobe が無い場合や失敗した場合は None を返し、ファイル名からの推定にフォールバックする。
+fn probe_actual_height(path: &Path) -> Option<u32> {
+    let ffprobe = ToolPaths::from_env().ffprobe();
+    if !ffprobe.is_file() {
+        return None;
+    }
+    let mut child = Command::new(ffprobe)
+        .arg("-v")
+        .arg("error")
+        .arg("-select_streams")
+        .arg("v:0")
+        .arg("-show_entries")
+        .arg("stream=height")
+        .arg("-of")
+        .arg("json")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + FILE_PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+    let mut stdout = String::new();
+    child.stdout.take()?.read_to_string(&mut stdout).ok()?;
+    height_from_ffprobe_output(&stdout)
+}
+
+fn height_from_ffprobe_output(stdout: &str) -> Option<u32> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let height = value.get("streams")?.as_array()?.first()?.get("height")?;
+    actual_height_value(Some(height))
+}
 fn output_path_value(value: Option<String>) -> Option<String> {
     value.filter(|path| !path.is_empty() && path != "NA")
 }
@@ -1045,6 +1099,7 @@ fn existing_file(id: u64, path: &Path, name: &str, size: &str) -> ExistingFile {
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned()),
         size: Some(size.to_string()),
+        height: probe_actual_height(path),
     }
 }
 
@@ -1607,6 +1662,7 @@ mod tests {
             title: None,
             thumbnail_url: None,
             size: None,
+            height: None,
         })
         .expect("skipped items are terminal");
 
@@ -2152,6 +2208,20 @@ mod tests {
         assert_eq!(actual_height_value(Some(&serde_json::json!("NA"))), None);
         assert_eq!(actual_height_value(Some(&serde_json::json!(0))), None);
         assert_eq!(actual_height_value(None), None);
+    }
+
+    #[test]
+    fn height_from_ffprobe_output_reads_the_first_video_stream() {
+        assert_eq!(
+            height_from_ffprobe_output(r#"{"streams":[{"height":480}]}"#),
+            Some(480)
+        );
+        assert_eq!(
+            height_from_ffprobe_output(r#"{"streams":[{"height":"N/A"}]}"#),
+            None
+        );
+        assert_eq!(height_from_ffprobe_output(r#"{"streams":[]}"#), None);
+        assert_eq!(height_from_ffprobe_output("not json"), None);
     }
 
     #[test]

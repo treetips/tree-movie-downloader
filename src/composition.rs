@@ -10,6 +10,7 @@ use crate::application::tools::ManagedTools;
 use crate::application::updates::AppUpdater;
 use crate::application::wallpaper::WallpaperDecoder;
 use crate::infrastructure::file_actions::MacFileLauncher;
+use crate::infrastructure::session::JsonSessionStore;
 use crate::infrastructure::settings::{FileAppResources, JsonSettingsStore, default_downloads_dir};
 use crate::infrastructure::thumbnail::HttpThumbnailLoader;
 use crate::infrastructure::tools::GitHubManagedTools;
@@ -33,6 +34,7 @@ pub(crate) fn build_services() -> AppServices {
 
     let services = AppServices {
         settings,
+        session: Arc::new(JsonSessionStore::new()),
         resources,
         tools,
         app_updater,

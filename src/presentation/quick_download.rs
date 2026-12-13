@@ -1489,7 +1489,7 @@ mod tests {
                 model.item(id).expect("job").clone()
             }
             ItemStatus::Skipped => {
-                model.skip_already_downloaded(id, "/tmp/video.mkv", None);
+                model.skip_already_downloaded(id, "/tmp/video.mkv", None, None);
                 model.item(id).expect("job").clone()
             }
             ItemStatus::Queued => model.item(id).expect("job").clone(),

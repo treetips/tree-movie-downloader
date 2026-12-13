@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::application::download::engine::{CompletionReporter, DownloadEngine, ThumbnailLoader};
 use crate::application::files::FileLauncher;
+use crate::application::session::SessionStore;
 use crate::application::settings::{AppResources, SettingsStore};
 use crate::application::tools::ManagedTools;
 use crate::application::updates::AppUpdater;
@@ -12,6 +13,7 @@ use crate::application::wallpaper::WallpaperDecoder;
 #[derive(Clone)]
 pub(crate) struct AppServices {
     pub(crate) settings: Arc<dyn SettingsStore>,
+    pub(crate) session: Arc<dyn SessionStore>,
     pub(crate) resources: Arc<dyn AppResources>,
     pub(crate) tools: Arc<dyn ManagedTools>,
     pub(crate) app_updater: Arc<dyn AppUpdater>,

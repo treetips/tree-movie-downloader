@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use chrono::Local;
 
+use crate::application::session::{SessionItem, SessionSnapshot};
+use crate::application::settings::{decode_audio_priority, decode_video_priority};
 use crate::domain::download::{
     AudioCodec, AudioQuality, Container, DownloadSettings, IDLE_TIMEOUT_MESSAGE, ItemStatus,
-    Quality, Site, UNKNOWN_PROGRESS, VideoCodec, compact_url, height_from_output_name, is_http_url,
-    nonempty_metadata,
+    Quality, Site, UNKNOWN_PROGRESS, VideoCodec, audio_container_from_index, compact_url,
+    height_from_output_name, is_http_url, nonempty_metadata,
 };
 
 #[cfg(test)]
@@ -627,6 +629,121 @@ impl Queue {
         self.destinations = normalized;
     }
 
+    /// 現在のキュー状態を保存用スナップショットにする。
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            version: 1,
+            dialog: None,
+            destinations: self.destinations.clone(),
+            items: self
+                .items
+                .iter()
+                .map(|item| SessionItem {
+                    url: item.url.to_string(),
+                    destination: item.destination.to_string(),
+                    status: item.status.index(),
+                    progress: item.progress,
+                    downloaded: item.downloaded.to_string(),
+                    total: item.total.to_string(),
+                    quality: item.quality.index(),
+                    audio: item.audio.index(),
+                    container: item.container.index(),
+                    video_codec: item.video_codec.index(),
+                    video_priority: item
+                        .video_codec_priority
+                        .iter()
+                        .map(|codec| codec.index())
+                        .collect(),
+                    audio_container: item.audio_container.index(),
+                    audio_codec: item.audio_codec.index(),
+                    audio_priority: item
+                        .audio_codec_priority
+                        .iter()
+                        .map(|codec| codec.index())
+                        .collect(),
+                    attempts: item.attempts,
+                    error: item.error.as_ref().map(|error| error.to_string()),
+                    timed_out: item.timed_out,
+                    output_path: item.output_path.as_ref().map(|path| path.to_string()),
+                    partial_path: item.partial_path.as_ref().map(|path| path.to_string()),
+                    actual_height: item.actual_height,
+                    title: item.title.as_ref().map(|title| title.to_string()),
+                    thumbnail_url: item.thumbnail_url.as_ref().map(|url| url.to_string()),
+                    single_item: item.single_item,
+                })
+                .collect(),
+        }
+    }
+
+    /// 保存されたスナップショットからキューを復元する。
+    ///
+    /// 前回取得中だった項目は一時停止として復元し、項目IDは振り直す。
+    pub fn restore(&mut self, snapshot: &SessionSnapshot) {
+        // 保存形式のバージョンが一致しない場合は復元しない。
+        if snapshot.version != 1 {
+            return;
+        }
+        if !snapshot.destinations.is_empty() {
+            self.destinations = snapshot.destinations.clone();
+        }
+        self.items.clear();
+        for entry in &snapshot.items {
+            if entry.url.trim().is_empty() {
+                continue;
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+            let video_priority = decode_video_priority(&entry.video_priority);
+            let audio_priority = decode_audio_priority(&entry.audio_priority);
+            let mut item = QueueItem::new(
+                id,
+                entry.url.clone(),
+                Quality::from_index(entry.quality),
+                AudioQuality::from_index(entry.audio),
+                Container::from_index(entry.container),
+                VideoCodec::from_index(entry.video_codec),
+                video_priority,
+                audio_container_from_index(entry.audio_container),
+                AudioCodec::from_index(entry.audio_codec),
+                audio_priority,
+                entry.destination.clone(),
+            );
+            item.status = match ItemStatus::from_index(entry.status) {
+                ItemStatus::Downloading => ItemStatus::Paused,
+                status => status,
+            };
+            item.progress = entry.progress.clamp(0.0, 100.0);
+            item.downloaded = if entry.downloaded.is_empty() {
+                UNKNOWN_PROGRESS.into()
+            } else {
+                entry.downloaded.clone().into()
+            };
+            item.total = if entry.total.is_empty() {
+                UNKNOWN_PROGRESS.into()
+            } else {
+                entry.total.clone().into()
+            };
+            item.attempts = entry.attempts;
+            item.error = entry.error.as_ref().map(|error| Arc::from(error.as_str()));
+            item.timed_out = entry.timed_out;
+            item.output_path = entry
+                .output_path
+                .as_ref()
+                .map(|path| Arc::from(path.as_str()));
+            item.partial_path = entry
+                .partial_path
+                .as_ref()
+                .map(|path| Arc::from(path.as_str()));
+            item.actual_height = entry.actual_height;
+            item.title = entry.title.as_ref().map(|title| Arc::from(title.as_str()));
+            item.thumbnail_url = entry
+                .thumbnail_url
+                .as_ref()
+                .map(|url| Arc::from(url.as_str()));
+            item.single_item = entry.single_item;
+            self.items.push(item);
+        }
+    }
     pub fn set_quality(&mut self, quality: Quality) {
         self.settings.set_quality(quality);
     }
@@ -1554,10 +1671,16 @@ impl Queue {
     /// 保存先に同じIDのダウンロード済みファイルがある項目を、取得せずスキップ済みにする。
     #[cfg(test)]
     pub fn skip_already_downloaded(&mut self, id: u64, path: &str) {
-        self.skip_already_downloaded_with_size(id, path, None);
+        self.skip_already_downloaded_with_size(id, path, None, None);
     }
 
-    pub fn skip_already_downloaded_with_size(&mut self, id: u64, path: &str, size: Option<&str>) {
+    pub fn skip_already_downloaded_with_size(
+        &mut self,
+        id: u64,
+        path: &str,
+        size: Option<&str>,
+        height: Option<u32>,
+    ) {
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
             return;
         };
@@ -1567,6 +1690,7 @@ impl Queue {
         item.error = None;
         item.timed_out = false;
         item.output_path = Some(path.into());
+        item.actual_height = height;
         item.partial_path = None;
         if item.title.is_none() {
             item.title = Path::new(path)
@@ -1764,6 +1888,46 @@ mod tests {
         let item = model.item(1).expect("skipped item");
         assert_eq!(item.actual_height(), Some(720));
         assert_eq!(item.actual_container(), Some(Container::Mp4));
+    }
+
+    #[test]
+    fn probed_height_wins_over_the_file_name_for_skipped_items() {
+        let mut model = Queue::demo(default_downloads_dir());
+
+        model.skip_already_downloaded_with_size(
+            1,
+            "/tmp/title [1920x1080 h264].mp4",
+            None,
+            Some(480),
+        );
+
+        let item = model.item(1).expect("skipped item");
+        assert_eq!(item.actual_height(), Some(480));
+    }
+
+    #[test]
+    fn snapshot_restores_the_queue_state() {
+        let mut model = Queue::demo(default_downloads_dir());
+        model.complete_item_with_size(
+            1,
+            Some("/tmp/video [1920x1080 h264].mp4"),
+            Some("1.1 GB"),
+            Some(480),
+        );
+        model.items[1].status = ItemStatus::Downloading;
+
+        let snapshot = model.snapshot();
+        let mut restored = Queue::new(default_downloads_dir());
+        restored.restore(&snapshot);
+
+        assert_eq!(restored.items().len(), model.items().len());
+        let first = &restored.items()[0];
+        assert_eq!(first.status(), ItemStatus::Completed);
+        assert_eq!(first.quality(), model.items()[0].quality());
+        assert_eq!(first.container(), model.items()[0].container());
+        assert_eq!(first.actual_height(), Some(480));
+        assert_eq!(first.output_path(), Some("/tmp/video [1920x1080 h264].mp4"));
+        assert_eq!(restored.items()[1].status(), ItemStatus::Paused);
     }
 
     #[test]

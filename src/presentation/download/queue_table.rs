@@ -480,9 +480,9 @@ fn queue_row(
     } else {
         px(66.)
     };
-    let (quality_actual_label, quality_mismatch) = quality_actual(&item);
-    let (container_actual_label, container_mismatch) = container_actual(&item, false);
-    let (audio_container_actual_label, audio_container_mismatch) = container_actual(&item, true);
+    let (quality_actual_label, quality_severity) = quality_actual(&item);
+    let (container_actual_label, container_severity) = container_actual(&item, false);
+    let (audio_container_actual_label, audio_container_severity) = container_actual(&item, true);
     let actions = ItemActions::new(
         running,
         updating,
@@ -505,7 +505,7 @@ fn queue_row(
             target_actual_cell(
                 quality_menu(row_model.clone(), &item, access, cx),
                 quality_actual_label,
-                quality_mismatch,
+                quality_severity,
                 cx,
             ),
             W_QUALITY,
@@ -514,7 +514,7 @@ fn queue_row(
             target_actual_cell(
                 container_menu(row_model.clone(), &item, access, cx),
                 container_actual_label,
-                container_mismatch,
+                container_severity,
                 cx,
             ),
             W_CONTAINER,
@@ -527,7 +527,7 @@ fn queue_row(
             target_actual_cell(
                 audio_container_menu(row_model.clone(), &item, access, cx),
                 audio_container_actual_label,
-                audio_container_mismatch,
+                audio_container_severity,
                 cx,
             ),
             W_AUDIO_CONTAINER,
@@ -1553,11 +1553,72 @@ fn read_only_value(label: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// 目標と実際の食い違いの度合い。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActualSeverity {
+    /// 一致している（または不明）。
+    Match,
+    /// 1段階の食い違い。
+    OneStep,
+    /// 2段階以上の食い違い。
+    TwoOrMoreSteps,
+}
+
+impl ActualSeverity {
+    fn from_steps(steps: usize) -> Self {
+        match steps {
+            0 => Self::Match,
+            1 => Self::OneStep,
+            _ => Self::TwoOrMoreSteps,
+        }
+    }
+}
+
+/// 画質の段階。標準の高さの段階境界（中間値）で、目標と実際の高さを同じ段階で比べる。
+fn quality_tier(height: u32) -> usize {
+    match height {
+        1440.. => 0,
+        900..=1439 => 1,
+        600..=899 => 2,
+        360..=599 => 3,
+        _ => 4,
+    }
+}
+
+fn quality_severity(target: Quality, actual_height: u32) -> ActualSeverity {
+    let Some(target_height) = target.max_height() else {
+        return ActualSeverity::Match;
+    };
+    let steps = quality_tier(target_height).abs_diff(quality_tier(actual_height));
+    ActualSeverity::from_steps(steps)
+}
+
+fn container_severity(
+    options: &[Container],
+    target: Container,
+    actual: Option<Container>,
+) -> ActualSeverity {
+    let Some(actual) = actual else {
+        return ActualSeverity::TwoOrMoreSteps;
+    };
+    if actual == target {
+        return ActualSeverity::Match;
+    }
+    let target_index = options.iter().position(|option| *option == target);
+    let actual_index = options.iter().position(|option| *option == actual);
+    match (target_index, actual_index) {
+        (Some(target_index), Some(actual_index)) => {
+            ActualSeverity::from_steps(target_index.abs_diff(actual_index))
+        }
+        _ => ActualSeverity::TwoOrMoreSteps,
+    }
+}
 /// 目標を上段、実際を下段に表示するセル。
+/// 食い違いが1段階なら黄色、2段階以上なら赤で実際値を表示する。
 fn target_actual_cell(
     target: AnyElement,
     actual: SharedString,
-    mismatch: bool,
+    severity: ActualSeverity,
     cx: &App,
 ) -> AnyElement {
     v_flex()
@@ -1578,10 +1639,10 @@ fn target_actual_cell(
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(if mismatch {
-                            cx.theme().warning
-                        } else {
-                            cx.theme().muted_foreground
+                        .text_color(match severity {
+                            ActualSeverity::Match => cx.theme().muted_foreground,
+                            ActualSeverity::OneStep => cx.theme().warning,
+                            ActualSeverity::TwoOrMoreSteps => cx.theme().danger,
                         })
                         .child(actual),
                 ),
@@ -1609,54 +1670,50 @@ fn actual_label_cell(label: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// 実際の画質。目標の上限を超える高さの場合は不一致として表示する。
-fn quality_actual(item: &QueueItem) -> (SharedString, bool) {
+/// 実際の画質。目標との段階差に応じて食い違いの度合いを返す。
+fn quality_actual(item: &QueueItem) -> (SharedString, ActualSeverity) {
     if item.quality() == Quality::AudioOnly {
         let is_audio = item
             .actual_container()
             .is_some_and(|container| container.is_audio());
         return (
             SharedString::from(if is_audio { t("映像なし") } else { "—" }),
-            false,
+            ActualSeverity::Match,
         );
     }
     match item.actual_height() {
-        Some(height) => {
-            let mismatch = item
-                .quality()
-                .max_height()
-                .is_some_and(|max_height| height > max_height);
-            (SharedString::from(format!("{height}p")), mismatch)
-        }
-        None => (SharedString::from("—"), false),
+        Some(height) => (
+            SharedString::from(format!("{height}p")),
+            quality_severity(item.quality(), height),
+        ),
+        None => (SharedString::from("—"), ActualSeverity::Match),
     }
 }
 
 /// 実際のコンテナ。対象の画質でない列は — とする。
-fn container_actual(item: &QueueItem, audio: bool) -> (SharedString, bool) {
+fn container_actual(item: &QueueItem, audio: bool) -> (SharedString, ActualSeverity) {
     let applicable = if audio {
         item.quality() == Quality::AudioOnly
     } else {
         item.quality() != Quality::AudioOnly
     };
     if !applicable {
-        return (SharedString::from("—"), false);
+        return (SharedString::from("—"), ActualSeverity::Match);
     }
     let Some(actual_label) = item.actual_container_label() else {
-        return (SharedString::from("—"), false);
+        return (SharedString::from("—"), ActualSeverity::Match);
     };
-    let target = if audio {
-        item.audio_container()
+    let (target, options): (Container, &[Container]) = if audio {
+        (item.audio_container(), &Container::AUDIO)
     } else {
-        item.container()
+        (item.container(), &Container::VIDEO)
     };
-    match item.actual_container() {
-        Some(container) => (
-            SharedString::from(t(container.label())),
-            container != target,
-        ),
-        None => (SharedString::from(actual_label), true),
-    }
+    let actual = item.actual_container();
+    let label = match actual {
+        Some(container) => SharedString::from(t(container.label())),
+        None => SharedString::from(actual_label),
+    };
+    (label, container_severity(options, target, actual))
 }
 
 fn folder_label(path: &str) -> SharedString {
@@ -1965,8 +2022,12 @@ fn secondary_actions_cell(
 
 #[cfg(test)]
 mod tests {
-    use super::{ItemActions, ItemStatus, can_start_site};
+    use super::{
+        ActualSeverity, ItemActions, ItemStatus, can_start_site, container_severity,
+        quality_severity,
+    };
     use crate::application::files::FileLauncher;
+    use crate::domain::download::{Container, Quality};
     use crate::infrastructure::file_actions::MacFileLauncher;
 
     fn actions(status: ItemStatus, running: bool) -> (bool, bool, bool, bool, bool, bool, bool) {
@@ -1980,6 +2041,59 @@ mod tests {
             actions.copy_url_enabled,
             actions.copy_title_enabled,
         )
+    }
+
+    #[test]
+    fn quality_severity_against_the_target_tier() {
+        assert_eq!(
+            quality_severity(Quality::P1080, 1080),
+            ActualSeverity::Match
+        );
+        assert_eq!(
+            quality_severity(Quality::P1080, 1078),
+            ActualSeverity::Match
+        );
+        assert_eq!(
+            quality_severity(Quality::P1080, 720),
+            ActualSeverity::OneStep
+        );
+        assert_eq!(
+            quality_severity(Quality::P1080, 480),
+            ActualSeverity::TwoOrMoreSteps
+        );
+        assert_eq!(
+            quality_severity(Quality::P720, 1080),
+            ActualSeverity::OneStep
+        );
+        assert_eq!(quality_severity(Quality::Best, 480), ActualSeverity::Match);
+        assert_eq!(
+            quality_severity(Quality::P1080, 2160),
+            ActualSeverity::OneStep
+        );
+    }
+
+    #[test]
+    fn container_severity_counts_steps_in_the_option_order() {
+        assert_eq!(
+            container_severity(&Container::VIDEO, Container::Mkv, Some(Container::Mkv)),
+            ActualSeverity::Match
+        );
+        assert_eq!(
+            container_severity(&Container::VIDEO, Container::Mkv, Some(Container::Mp4)),
+            ActualSeverity::OneStep
+        );
+        assert_eq!(
+            container_severity(&Container::VIDEO, Container::Mkv, Some(Container::Webm)),
+            ActualSeverity::TwoOrMoreSteps
+        );
+        assert_eq!(
+            container_severity(&Container::VIDEO, Container::Mp4, Some(Container::Mp3)),
+            ActualSeverity::TwoOrMoreSteps
+        );
+        assert_eq!(
+            container_severity(&Container::VIDEO, Container::Mp4, None),
+            ActualSeverity::TwoOrMoreSteps
+        );
     }
 
     #[test]
