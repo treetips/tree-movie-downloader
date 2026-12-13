@@ -50,6 +50,16 @@ impl Quality {
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(DEFAULT_QUALITY)
     }
+
+    /// 画質の上限高さ。最高画質（自動）と映像なしには上限がない。
+    pub fn max_height(self) -> Option<u32> {
+        match self {
+            Self::P1080 => Some(1080),
+            Self::P720 => Some(720),
+            Self::P480 => Some(480),
+            Self::Best | Self::AudioOnly => None,
+        }
+    }
 }
 
 /// 音質。
@@ -176,6 +186,14 @@ impl Container {
 
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(DEFAULT_CONTAINER)
+    }
+
+    /// ファイル拡張子からコンテナを解決する。対応する形式がない場合は None。
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|container| container.label().eq_ignore_ascii_case(extension))
     }
 }
 
@@ -717,6 +735,70 @@ pub fn compact_url(url: &str) -> String {
     }
 }
 
+/// ファイル名に含まれる幅x高さ表記から高さを取り出す。
+///
+/// 既定のファイル名ルールが幅・高さを含むため、スキップ時に実際の高さを表示できる。
+pub fn height_from_output_name(name: &str) -> Option<u32> {
+    let bytes = name.as_bytes();
+    height_in_brackets(bytes).or_else(|| height_in_fallback(bytes))
+}
+
+/// 既定テンプレートの解像度表記は角括弧内に現れるため、括弧内の幅x高さを優先する。
+fn height_in_brackets(bytes: &[u8]) -> Option<u32> {
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte != b'[' {
+            continue;
+        }
+        let mut start = index + 1;
+        while start < bytes.len() && bytes[start] == b' ' {
+            start += 1;
+        }
+        if let Some(height) = parse_dimension(bytes, start) {
+            return Some(height);
+        }
+    }
+    None
+}
+
+fn height_in_fallback(bytes: &[u8]) -> Option<u32> {
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'x' && index > 0 && bytes[index - 1].is_ascii_digit() {
+            let mut start = index - 1;
+            while start > 0 && bytes[start - 1].is_ascii_digit() {
+                start -= 1;
+            }
+            if let Some(height) = parse_dimension(bytes, start) {
+                return Some(height);
+            }
+        }
+    }
+    None
+}
+
+/// 幅x高さ表記から、妥当な範囲の高さだけを取り出す。
+fn parse_dimension(bytes: &[u8], start: usize) -> Option<u32> {
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    if end == start || end >= bytes.len() || bytes[end] != b'x' {
+        return None;
+    }
+    let height_start = end + 1;
+    let mut height_end = height_start;
+    while height_end < bytes.len() && bytes[height_end].is_ascii_digit() {
+        height_end += 1;
+    }
+    if height_end == height_start {
+        return None;
+    }
+    let height: u32 = std::str::from_utf8(&bytes[height_start..height_end])
+        .ok()?
+        .parse()
+        .ok()?;
+    (100..=4320).contains(&height).then_some(height)
+}
+
 pub(crate) fn nonempty_metadata(value: Option<&str>) -> Option<&str> {
     value
         .map(str::trim)
@@ -757,6 +839,28 @@ mod tests {
         ] {
             assert_eq!(audio_container_from_index(index), DEFAULT_AUDIO_CONTAINER);
         }
+    }
+
+    #[test]
+    fn container_from_extension_is_case_insensitive() {
+        assert_eq!(Container::from_extension("MP4"), Some(Container::Mp4));
+        assert_eq!(Container::from_extension("webm"), Some(Container::Webm));
+        assert_eq!(Container::from_extension("m4a"), Some(Container::M4a));
+        assert_eq!(Container::from_extension("mov"), None);
+    }
+
+    #[test]
+    fn height_from_output_name_reads_the_default_template_shape() {
+        assert_eq!(
+            height_from_output_name("20240101_title [1920x1080 h264 30].mp4"),
+            Some(1080)
+        );
+        assert_eq!(height_from_output_name("title.mp4"), None);
+        assert_eq!(height_from_output_name("title [1280x].mp4"), None);
+        assert_eq!(
+            height_from_output_name("title 8x8 [1920x1080 h264].mp4"),
+            Some(1080)
+        );
     }
 
     #[test]

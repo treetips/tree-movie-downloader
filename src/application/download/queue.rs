@@ -9,7 +9,8 @@ use chrono::Local;
 
 use crate::domain::download::{
     AudioCodec, AudioQuality, Container, DownloadSettings, IDLE_TIMEOUT_MESSAGE, ItemStatus,
-    Quality, Site, UNKNOWN_PROGRESS, VideoCodec, compact_url, is_http_url, nonempty_metadata,
+    Quality, Site, UNKNOWN_PROGRESS, VideoCodec, compact_url, height_from_output_name, is_http_url,
+    nonempty_metadata,
 };
 
 #[cfg(test)]
@@ -69,6 +70,7 @@ pub struct QueueItem {
     error: Option<Arc<str>>,
     timed_out: bool,
     output_path: Option<Arc<str>>,
+    actual_height: Option<u32>,
     partial_path: Option<Arc<str>>,
     title: Option<Arc<str>>,
     thumbnail_url: Option<Arc<str>>,
@@ -114,6 +116,7 @@ impl QueueItem {
             error: None,
             timed_out: false,
             output_path: None,
+            actual_height: None,
             partial_path: None,
             title: None,
             thumbnail_url: None,
@@ -236,6 +239,37 @@ impl QueueItem {
         }
     }
 
+    /// 実際の映像の高さ。完了・スキップ後にだけ表示する。
+    ///
+    /// yt-dlp から取得できない場合は、ファイル名に含まれる幅x高さ表記から推定する。
+    pub fn actual_height(&self) -> Option<u32> {
+        if !matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
+            return None;
+        }
+        self.actual_height.or_else(|| {
+            let path = self.output_path.as_deref()?;
+            let name = Path::new(path).file_name()?.to_str()?;
+            height_from_output_name(name)
+        })
+    }
+
+    /// 実際の出力ファイルの拡張子から解決したコンテナ。
+    pub fn actual_container(&self) -> Option<Container> {
+        self.actual_container_label()
+            .and_then(Container::from_extension)
+    }
+
+    /// 実際の出力ファイルの拡張子。対応するコンテナがない形式もそのまま表示する。
+    pub fn actual_container_label(&self) -> Option<&str> {
+        if !matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
+            return None;
+        }
+        Path::new(self.output_path.as_deref()?)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| !extension.is_empty())
+    }
+
     pub fn title(&self) -> Option<&Arc<str>> {
         if matches!(self.status, ItemStatus::Completed | ItemStatus::Skipped) {
             self.title.as_ref()
@@ -251,6 +285,7 @@ impl QueueItem {
     fn clear_result_metadata(&mut self) {
         self.title = None;
         self.thumbnail_url = None;
+        self.actual_height = None;
     }
 
     // timed_out は再試行へ戻すときも維持し、次回開始時に強制再開へ引き継ぐ。
@@ -1333,10 +1368,16 @@ impl Queue {
 
     #[cfg(test)]
     pub fn complete_item(&mut self, id: u64, path: Option<&str>) {
-        self.complete_item_with_size(id, path, None);
+        self.complete_item_with_size(id, path, None, None);
     }
 
-    pub fn complete_item_with_size(&mut self, id: u64, path: Option<&str>, size: Option<&str>) {
+    pub fn complete_item_with_size(
+        &mut self,
+        id: u64,
+        path: Option<&str>,
+        size: Option<&str>,
+        height: Option<u32>,
+    ) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.status = ItemStatus::Completed;
             item.progress = 100.0;
@@ -1352,6 +1393,7 @@ impl Queue {
             item.error = None;
             item.timed_out = false;
             item.output_path = path.map(Into::into);
+            item.actual_height = height;
             item.partial_path = None;
             let site = item.site;
             let url = compact_url(&item.url);
@@ -1688,11 +1730,40 @@ mod tests {
         let mut model = Queue::demo(default_downloads_dir());
         model.set_item_progress(1, 99.0, "900 MB".into(), "1.0 GB".into(), None, None);
 
-        model.complete_item_with_size(1, Some("/tmp/video.mp4"), Some("1.1 GB"));
+        model.complete_item_with_size(1, Some("/tmp/video.mp4"), Some("1.1 GB"), None);
 
         let item = model.item(1).expect("completed item");
         assert_eq!(item.downloaded().as_ref(), "1.1 GB");
         assert_eq!(item.total().as_ref(), "1.1 GB");
+    }
+
+    #[test]
+    fn actual_format_comes_from_the_completed_result() {
+        let mut model = Queue::demo(default_downloads_dir());
+
+        model.complete_item_with_size(1, Some("/tmp/video.mkv"), Some("1.1 GB"), Some(720));
+
+        let item = model.item(1).expect("completed item");
+        assert_eq!(item.actual_height(), Some(720));
+        assert_eq!(item.actual_container(), Some(Container::Mkv));
+        assert_eq!(item.actual_container_label(), Some("mkv"));
+
+        model.fail_item(1, "failed");
+        model.retry(1);
+        let item = model.item(1).expect("retried item");
+        assert_eq!(item.actual_height(), None);
+        assert_eq!(item.actual_container(), None);
+    }
+
+    #[test]
+    fn skipped_item_height_falls_back_to_the_file_name() {
+        let mut model = Queue::demo(default_downloads_dir());
+
+        model.skip_already_downloaded(1, "/tmp/title [1280x720 h264].mp4");
+
+        let item = model.item(1).expect("skipped item");
+        assert_eq!(item.actual_height(), Some(720));
+        assert_eq!(item.actual_container(), Some(Container::Mp4));
     }
 
     #[test]

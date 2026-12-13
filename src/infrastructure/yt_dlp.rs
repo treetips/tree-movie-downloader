@@ -76,6 +76,7 @@ enum RunOutcome {
     Success {
         path: Option<String>,
         size: Option<String>,
+        height: Option<u32>,
     },
     Failed(String),
     Cancelled,
@@ -91,6 +92,8 @@ struct PrintedMetadata {
     thumbnail: Option<String>,
     #[serde(default)]
     filepath: Option<String>,
+    #[serde(default)]
+    height: Option<serde_json::Value>,
 }
 
 struct ExistingDownload {
@@ -355,12 +358,13 @@ fn run_worker(
 
         attempt += 1;
         match run_once(&task, &cancel, &pid, &tx, &finished) {
-            RunOutcome::Success { path, size } => {
+            RunOutcome::Success { path, size, height } => {
                 let _ = tx.send_blocking(DownloadEvent::Completed {
                     id: task.id,
                     url: compact_url(&task.url),
                     path,
                     size,
+                    height,
                 });
                 return;
             }
@@ -469,7 +473,7 @@ fn run_once(
         .arg("--progress-template")
         .arg("download:TMD_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.eta)s|%(progress.tmpfilename)s")
         .arg("--print")
-        .arg("after_move:TMD_METADATA:%(.{title,thumbnail,filepath})j")
+        .arg("after_move:TMD_METADATA:%(.{title,thumbnail,filepath,height})j")
         .arg("--no-quiet");
 
     apply_container_args(
@@ -577,6 +581,7 @@ fn run_once(
         let done_tx = stdout_done_tx.clone();
         thread::spawn(move || {
             let mut paths = Vec::new();
+            let mut actual_height: Option<u32> = None;
             let mut metadata_sent = false;
             let mut last_percent = -1.0_f32;
             let mut last_update = Instant::now();
@@ -587,6 +592,9 @@ fn run_once(
                     stdout_activity.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     if let Some(path) = output_path_value(metadata.filepath.take()) {
                         paths.push(path);
+                    }
+                    if let Some(height) = actual_height_value(metadata.height.as_ref()) {
+                        actual_height = Some(height);
                     }
                     let title = metadata_value(metadata.title.as_deref());
                     let thumbnail_url = metadata_value(metadata.thumbnail.as_deref());
@@ -625,7 +633,7 @@ fn run_once(
                     partial_path: progress.partial_path,
                 });
             }
-            let _ = done_tx.send(paths);
+            let _ = done_tx.send((paths, actual_height));
         });
         stdout_done_rx
     });
@@ -668,10 +676,10 @@ fn run_once(
         }
         None => true,
     };
-    let paths = match stdout_receiver {
+    let (paths, actual_height) = match stdout_receiver {
         Some(receiver) => {
             match receive_output_with_timeout(receiver, pid.load(Ordering::SeqCst), finished) {
-                Some(paths) => paths,
+                Some(result) => result,
                 None => {
                     watchdog_done.store(true, Ordering::SeqCst);
                     pid.store(0, Ordering::SeqCst);
@@ -679,7 +687,7 @@ fn run_once(
                 }
             }
         }
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
     watchdog_done.store(true, Ordering::SeqCst);
     pid.store(0, Ordering::SeqCst);
@@ -714,6 +722,7 @@ fn run_once(
             RunOutcome::Success {
                 path: output_path,
                 size,
+                height: actual_height,
             }
         }
         status => {
@@ -874,6 +883,16 @@ fn parse_metadata_line(line: &str) -> Option<PrintedMetadata> {
 
 fn metadata_value(value: Option<&str>) -> Option<String> {
     crate::domain::download::nonempty_metadata(value).map(str::to_string)
+}
+
+/// yt-dlp が出力する実際の高さを取り出す。数値以外や不正な値は None。
+fn actual_height_value(value: Option<&serde_json::Value>) -> Option<u32> {
+    let value = value?;
+    let height = value
+        .as_u64()
+        .and_then(|height| u32::try_from(height).ok())
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()));
+    height.filter(|height| *height > 0)
 }
 
 fn output_path_value(value: Option<String>) -> Option<String> {
@@ -1602,6 +1621,7 @@ mod tests {
             url: "https://example.com/video".into(),
             path: Some("/tmp/video.mp4".into()),
             size: None,
+            height: Some(1080),
         })
         .expect("completed items are terminal");
         assert!(completed.success);
@@ -2116,6 +2136,22 @@ mod tests {
         assert_eq!(output_path_value(Some("  ".into())).as_deref(), Some("  "));
         assert_eq!(output_path_value(Some(String::new())), None);
         assert_eq!(output_path_value(Some("NA".into())), None);
+    }
+
+    #[test]
+    fn actual_height_accepts_only_positive_numbers() {
+        assert_eq!(
+            actual_height_value(Some(&serde_json::json!(1080))),
+            Some(1080)
+        );
+        assert_eq!(
+            actual_height_value(Some(&serde_json::json!("720"))),
+            Some(720)
+        );
+        assert_eq!(actual_height_value(Some(&serde_json::json!(null))), None);
+        assert_eq!(actual_height_value(Some(&serde_json::json!("NA"))), None);
+        assert_eq!(actual_height_value(Some(&serde_json::json!(0))), None);
+        assert_eq!(actual_height_value(None), None);
     }
 
     #[test]

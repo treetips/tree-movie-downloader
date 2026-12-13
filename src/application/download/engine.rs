@@ -51,6 +51,8 @@ pub(crate) enum DownloadEvent {
         url: String,
         path: Option<String>,
         size: Option<String>,
+        /// 実際の映像の高さ。音声だけのファイルや取得できない場合は None。
+        height: Option<u32>,
     },
     Failed {
         id: u64,
@@ -188,6 +190,7 @@ mod tests {
             url: "https://example.com".into(),
             path: None,
             size: None,
+            height: None,
         }));
         assert!(is_terminal_event(&DownloadEvent::Failed {
             id: 1,
