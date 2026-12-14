@@ -2927,7 +2927,7 @@ mod tests {
             ))),
             ..TitleBar::window_options()
         };
-        let (handle, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
                 let view = cx.new(|cx| AppView::new_inner(window, services, false, cx));
                 // 非同期の初期設定読み込みを待たずに、同期適用して対話可能にする。
@@ -2937,8 +2937,19 @@ mod tests {
                 });
                 view
             })
-            .expect("open test window")
         });
+        cx.run_until_parked();
+        let (handle, view) = {
+            use std::future::Future as _;
+            let mut opening = std::pin::pin!(opening);
+            match opening
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            {
+                std::task::Poll::Ready(result) => result.expect("open test window"),
+                std::task::Poll::Pending => panic!("open_window task has not finished"),
+            }
+        };
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);

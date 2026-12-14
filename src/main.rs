@@ -146,9 +146,10 @@ fn main() {
                 ..TitleBar::window_options()
             };
 
+            // GPUI Kit 1.0 の open_window は非同期(Task<Result<..>>)のため、結果不要なら detach する。
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| AppView::new(window, services, cx))
             })
-            .expect("failed to open window");
+            .detach_and_log_err(cx);
         });
 }
