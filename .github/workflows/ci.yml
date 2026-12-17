@@ -11,8 +11,8 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'tools/**'
-      - '.github/workflows/ci.yml'
       - '.github/workflows/tools-release.yml'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches:
       - main
@@ -23,8 +23,8 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'tools/**'
-      - '.github/workflows/ci.yml'
       - '.github/workflows/tools-release.yml'
+      - '.github/workflows/ci.yml'
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
