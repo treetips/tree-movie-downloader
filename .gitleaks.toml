@@ -1,0 +1,7 @@
+# gitleaks 設定。
+# 既定ルールセットをそのまま使う（カスタムルールは追加しない）。
+# ローカルの prek（Betterleaks）と併用し、CI 側では履歴全体を検査する。
+title = "tree-movie-downloader gitleaks config"
+
+[extend]
+useDefault = true
