@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use chrono::Local;
+use jiff::ZonedDateTime;
 
 use crate::application::session::{SessionItem, SessionSnapshot};
 use crate::application::settings::{decode_audio_priority, decode_video_priority};
@@ -991,7 +991,13 @@ impl Queue {
         level: LogLevel,
         message: impl Into<Arc<str>>,
     ) {
-        let time = Local::now().format("%H:%M:%S").to_string();
+        let time_of_day = ZonedDateTime::now().time();
+        let time = format!(
+            "{:02}:{:02}:{:02}",
+            time_of_day.hour(),
+            time_of_day.minute(),
+            time_of_day.second()
+        );
         self.logs.push(LogEntry {
             time: time.into(),
             level,

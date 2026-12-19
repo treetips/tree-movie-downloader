@@ -1,0 +1,107 @@
+name: Security
+
+# セキュリティスキャン一式。ビルド（macOS/Xcode）には依存せず、
+# 全て ubuntu ランナー上でソースのみを対象に実行する。
+# 依存の脆弱性は新規の知見を取り込むため週次でも実行し、
+# push（main）/PR（main 向け）/手動でも実行する。
+# paths フィルタは付けない（依存・シークレットはどのファイル変更でも入るため）。
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # 週次（月曜 03:23 UTC）
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gitleaks:
+    name: Gitleaks (secrets)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # PR へのコメントに必要。
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # 全コミット履歴を対象にする。
+          fetch-depth: 0
+
+      # ローカルの prek（Betterleaks）はステージ済み差分のみが対象だが、
+      # こちらは履歴全体と取り込み済みコミットをサーバー側で検査する。
+      # 個人アカウントのため GITLEAKS_LICENSE は不要。
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  osv-scanner:
+    name: OSV-Scanner (dependencies)
+    # SARIF を Security タブへアップロードするため security-events: write が必要。
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    # 公式の再利用ワークフロー（遅延なく最新版で結果を出すためタグ固定）。
+    # Cargo.lock 等のロックファイルを再帰スキャンし、脆弱性があれば失敗する。
+    # 保守終了（unmaintained）勧告のうち修正版のない推移的依存5件は
+    # osv-scanner.toml で理由付き除外する（直接依存は移行で対応）。
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
+
+  trivy:
+    name: Trivy (fs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # fs スキャン：依存脆弱性・シークレット・設定ミス。
+      # いきなり全件で落とさないよう CRITICAL/HIGH のみ失敗にする。
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,config
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+  semgrep:
+    name: Semgrep (p/rust)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # 公式 action（semgrep-action）は deprecated のため公式イメージで直接実行する。
+      # 以下の3ルールは現在のコードで意図的に使われているパターンに当たるため除外する。
+      # - temp-dir: ダウンロード先や外部ツール配置に一時ディレクトリを使用
+      # - current-exe: 自己更新や実行ファイル解決で自実行パスを使用
+      # - unsafe-usage: AppKit FFI（SAFETY コメント付き）
+      # それ以外（p/rust の残り）は --error でゲートする。
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" -w /src \
+            returntocorp/semgrep:latest \
+            semgrep scan \
+              --config p/rust \
+              --exclude-rule rust.lang.security.temp-dir.temp-dir \
+              --exclude-rule rust.lang.security.current-exe.current-exe \
+              --exclude-rule rust.lang.security.unsafe-usage.unsafe-usage \
+              --error \
+              --metrics=off \
+              .

@@ -7,7 +7,7 @@ description = "yt-dlp を GUI で扱うためのデスクトップアプリ"
 license = "MIT"
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+jiff = "1"
 gpui-kit = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
