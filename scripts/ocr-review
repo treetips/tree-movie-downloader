@@ -7,12 +7,30 @@ set -euo pipefail
 model="deepseek-v4.1-flash-fast"
 
 config="$HOME/.opencodereview/config.json"
+if [ ! -f "$config" ]; then
+  echo "OCR config not found: $config" >&2
+  exit 1
+fi
+
+# 設定ファイルはグローバルな1ファイルを書き換えるため、並行実行を直列化する。
+lock="$HOME/.opencodereview/ocr-review.lock"
+attempts=0
+while ! mkdir "$lock" 2>/dev/null; do
+  attempts=$((attempts + 1))
+  if [ "$attempts" -ge 60 ]; then
+    echo "OCR review is already running (lock: $lock)" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
 backup="$(mktemp)"
 cp "$config" "$backup"
 
 cleanup() {
   cp "$backup" "$config"
   rm -f "$backup"
+  rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
 
