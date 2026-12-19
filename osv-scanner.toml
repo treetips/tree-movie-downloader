@@ -1,0 +1,29 @@
+# OSV-Scanner の除外設定。いずれも「保守終了（unmaintained）」勧告で
+# 修正版がなく、重大度は不明（CVE ではない）。直接依存ではなく
+# GPUI 系（gpui / gpui-component）経由の推移的依存のため、上流の移行を待つ。
+# effectiveUntil を過ぎると再び検出されるので、その時点で上流の移行状況を確認する。
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436" # paste
+effectiveUntil = 2027-06-30
+reason = "保守終了の勧告。gpui-component 経由の推移的依存で修正版なし。fork の pastey への移行は上流対応待ち"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192" # ttf-parser
+effectiveUntil = 2027-06-30
+reason = "保守終了の勧告。gpui 経由の推移的依存で修正版なし。skrifa への移行は上流対応待ち"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370" # zvariant
+effectiveUntil = 2027-06-30
+reason = "保守終了の勧告。zbus 6.0 の wire モジュールへ統合予定の旧クレートで、GPUI 系経由の推移的依存。修正版なし"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371" # zbus_names
+effectiveUntil = 2027-06-30
+reason = "保守終了の勧告。zbus 6.0 の names モジュールへ統合済みの旧クレートで、GPUI 系経由の推移的依存。修正版なし"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372" # zvariant_derive
+effectiveUntil = 2027-06-30
+reason = "保守終了の勧告。zbus 6.0 が derive を提供する旧クレートで、GPUI 系経由の推移的依存。修正版なし"

@@ -56,6 +56,8 @@ jobs:
       security-events: write
     # 公式の再利用ワークフロー（遅延なく最新版で結果を出すためタグ固定）。
     # Cargo.lock 等のロックファイルを再帰スキャンし、脆弱性があれば失敗する。
+    # 保守終了（unmaintained）勧告のうち修正版のない推移的依存5件は
+    # osv-scanner.toml で理由付き除外する（直接依存は移行で対応）。
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
 
   trivy:

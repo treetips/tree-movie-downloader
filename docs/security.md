@@ -21,6 +21,7 @@
 - 目的は依存関係の脆弱性の確認。
 - 公式の再利用ワークフロー（`google/osv-scanner-action` v2.8.0）で、`Cargo.lock` 等のロックファイルを再帰的に走査する。
 - 脆弱性を検出したときに失敗する。
+- 保守終了（unmaintained）の勧告のうち修正版のない推移的依存5件は、`osv-scanner.toml` で理由付き・期限付き除外する。直接依存だった chrono は勧告を受けて `jiff` へ移行した。
 
 ### trivy
 
@@ -51,4 +52,5 @@
 
 - actionlint と YAML 構文は問題なし。gitleaks ではリークなし。semgrep は除外後の全体スキャンで問題なし。
 - Rust Doctor はローカル実施で 82/100、エラー0件。
-- trivy と osv-scanner はローカルでは未実行。初回 CI で既存依存に該当する脆弱性があれば失敗する可能性がある。
+- 初回 CI で osv-scanner が保守終了勧告6件（重大度不明、修正版なし）を検出した。直接依存の chrono は `jiff` へ移行して解消し、GPUI 系経由の推移的依存5件（paste、ttf-parser、zvariant、zbus_names、zvariant_derive）は `osv-scanner.toml` で理由付き・期限付き（2027-06-30）除外した。ローカルの osv-scanner v2.8.0 でも除外後に問題なし。
+- trivy は初回 CI で通過した（CRITICAL / HIGH なし）。
