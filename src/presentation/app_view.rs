@@ -48,9 +48,7 @@ use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_table::render_queue;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
-use crate::presentation::flowing_light_button::{
-    FLOWING_BLUE, FlowingLightButton, FlowingLightFrame,
-};
+use crate::presentation::flowing_light_button::{FlowingLightButton, FlowingLightFrame};
 use crate::presentation::quick_download::{QuickDownloadEvent, QuickDownloadView};
 use crate::presentation::settings::page::{
     SettingsPage, SettingsPageData, SettingsPageEvent, SettingsSection, apply_theme,
@@ -2338,6 +2336,15 @@ impl AppView {
             )
     }
 
+    /// 流光ボタンの地（黒）の上で使う、塗りを持たないボタンの見た目。
+    fn flowing_light_button_variant(cx: &App) -> ButtonCustomVariant {
+        let white = hsla(0.0, 0.0, 1.0, 1.0);
+        ButtonCustomVariant::new(cx)
+            .foreground(white)
+            .hover(white.opacity(0.08))
+            .active(white.opacity(0.16))
+    }
+
     fn start_queue_button(
         can_start: bool,
         highlighted: bool,
@@ -2349,18 +2356,12 @@ impl AppView {
             .tooltip(t("完了・スキップ以外のキューを開始します。"))
             .disabled(!can_start);
 
-        // 流光で強調するときはプライマリの濃い塗りをやめ、淡い青の塗りにする。
-        // 飽和した流光の枠が白い背景に対して際立つようにするため。
+        // 流光で強調するときはボタン自身の塗りを消し、黒い地と虹色の縁に任せる。
+        // 文字とアイコンは白にし、ホバー・押下は白の薄い重ねで示す。
         // 呼び出し元では highlighted は can_start と同じ条件で渡される。
         button = if highlighted {
             button
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(FLOWING_BLUE.opacity(0.18))
-                        .foreground(cx.theme().foreground)
-                        .hover(FLOWING_BLUE.opacity(0.28))
-                        .active(FLOWING_BLUE.opacity(0.38)),
-                )
+                .custom(Self::flowing_light_button_variant(cx))
                 .large()
                 .font_semibold()
         } else {
@@ -2396,7 +2397,13 @@ impl AppView {
                 })
                 .disabled(!can_add)
                 .when(can_add, |this| {
-                    this.secondary().large().font_bold().text_color(text_color)
+                    if highlighted {
+                        this.custom(Self::flowing_light_button_variant(cx))
+                            .large()
+                            .font_semibold()
+                    } else {
+                        this.secondary().large().font_bold().text_color(text_color)
+                    }
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.open_add_urls_dialog(window, cx))),
         )
