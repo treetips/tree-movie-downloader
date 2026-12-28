@@ -27,3 +27,8 @@ reason = "保守終了の勧告。zbus 6.0 の names モジュールへ統合済
 id = "RUSTSEC-2026-0372" # zvariant_derive
 effectiveUntil = 2027-06-30
 reason = "保守終了の勧告。zbus 6.0 が derive を提供する旧クレートで、GPUI 系経由の推移的依存。修正版なし"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724" # zbus
+effectiveUntil = 2027-06-30
+reason = "zbus の脆弱性（修正は 6.9.0）。zbus は gpui_platform_linux / accesskit_unix / ashpd 経由の Linux 向け間接依存で macOS ビルドの依存グラフに含まれず、この API は使用しない。上流の Linux 依存更新で解消する。"
