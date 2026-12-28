@@ -1,39 +1,61 @@
-//! 次の操作を案内するボタンの流光枠と、実行中の行を目立たせる流光枠。
+//! 次の操作を案内するボタンの流光と、実行中の行など重要な状態の流光枠。
 //!
-//! Google の流光デザイン（Gemini のグラデーション枠のように、青から紫の
-//! グラデーションが流れる表現）を、ボタンの周囲や行の周囲に回す。
+//! Google / Gemini の流光デザイン（虹色の光が縁を巡り、外側へ柔らかく滲む表現）を
+//! GPUI で再現する。色は青→シアン→緑→黄→橙→桃→紫→青のスペクトラムで、
+//! 中心からの角度に応じて色が変わる角度グラデーションを7秒で1周させる。
 
+use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-/// 流光枠の太さ。
-const FLOWING_BORDER_WIDTH: Pixels = px(3.0);
+/// 流光の縁の太さ。
+const FLOWING_BORDER_WIDTH: Pixels = px(2.0);
 /// 流光が1周する時間。
-const FLOWING_DURATION: Duration = Duration::from_secs(4);
-/// グラデーションの始点色。`#217bfe`。
-pub(crate) const FLOWING_BLUE: Hsla = hsla(0.5988, 0.9910, 0.5627, 1.0);
-/// グラデーションの中間色。`#078efb`。
-const FLOWING_SKY: Hsla = hsla(0.5745, 0.9683, 0.5059, 1.0);
-/// グラデーションの終点色。`#ac87eb`。
-const FLOWING_PURPLE: Hsla = hsla(0.7283, 0.7143, 0.7255, 1.0);
-/// 流光が巡る色の並び。
-const FLOWING_COLORS: [Hsla; 3] = [FLOWING_BLUE, FLOWING_SKY, FLOWING_PURPLE];
+const FLOWING_DURATION: Duration = Duration::from_secs(7);
+/// 滲みの疑似ぼかしに使う帯の幅。
+const GLOW_BAND_WIDTH: f32 = 2.5;
+/// 滲みの境界ぼかしの強さ（ガウス分布の標準偏差に相当）。
+const GLOW_SIGMA: f32 = 4.0;
+/// 滲みの最大不透明度。
+const GLOW_PEAK_OPACITY: f32 = 0.85;
+/// 滲みを描く範囲（縁の外側から内側へ）。
+const GLOW_OUTER_REACH: f32 = 7.5;
+const GLOW_INNER_REACH: f32 = 11.25;
+
+/// Google / Gemini 風のスペクトラム（RGB 0-1）。
+/// 端と端を青で揃え、回転しても継ぎ目が目立たないようにする。
+const FLOWING_SPECTRUM: [[f32; 3]; 8] = [
+    [0.26, 0.52, 0.96],
+    [0.20, 0.80, 0.85],
+    [0.35, 0.85, 0.45],
+    [0.98, 0.85, 0.35],
+    [0.98, 0.60, 0.35],
+    [0.95, 0.45, 0.60],
+    [0.65, 0.45, 0.95],
+    [0.26, 0.52, 0.96],
+];
+
+/// 流光の黒い地の色。
+fn flowing_fill() -> Rgba {
+    rgba(0x000000E0)
+}
+/// 黒い地の上側に入れる薄い光。
+const FLOWING_TOP_LIGHT: Hsla = hsla(0.0, 0.0, 1.0, 0.14);
 
 /// 流光枠で子要素を囲むラッパー。
 ///
-/// 強調しないときは透明な枠だけを確保し、見た目と大きさを変えない。
-/// 強調するときは枠をアニメーションするグラデーションにする。
+/// 強調しないときは透明な余白だけを確保し、見た目と大きさを変えない。
+/// 強調するときは虹色の光が縁を巡り、外側へ滲む。
 /// 動きの不要な設定ではGPUIのアニメーション基盤がアニメーションを
 /// スケジュールせず開始状態のまま描画するため、静止したグラデーションになる。
 #[derive(IntoElement)]
 pub(crate) struct FlowingLightFrame {
     animation_id: ElementId,
     highlighted: bool,
-    border_width: Pixels,
     radius: Pixels,
-    shadow: bool,
+    fill: bool,
     child: AnyElement,
 }
 
@@ -44,7 +66,7 @@ impl FlowingLightFrame {
         highlighted: bool,
         child: impl IntoElement,
     ) -> Self {
-        Self::with_radius(id, highlighted, px(0.), child)
+        Self::with_radius(id, highlighted, px(0.0), child)
     }
 
     pub(crate) fn with_radius(
@@ -56,64 +78,87 @@ impl FlowingLightFrame {
         Self {
             animation_id: ElementId::from(format!("{}-flowing-light", id.into())),
             highlighted,
-            border_width: FLOWING_BORDER_WIDTH,
             radius,
-            shadow: true,
+            fill: false,
             child: child.into_any_element(),
         }
     }
 
-    /// 枠の外側に影を付けない。
-    pub(crate) fn without_shadow(self) -> Self {
-        Self {
-            shadow: false,
-            ..self
-        }
+    /// 黒い地と上側の薄い光を描き、文字とアイコンを白で置く前提にする。
+    pub(crate) fn filled(mut self) -> Self {
+        self.fill = true;
+        self
     }
 }
 
 impl RenderOnce for FlowingLightFrame {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let border_width = if self.highlighted {
-            self.border_width
-        } else {
-            FLOWING_BORDER_WIDTH
-        };
-        let frame = div().p(border_width).rounded(self.radius + border_width);
+    fn render(self, _: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let frame = div()
+            .relative()
+            .p(FLOWING_BORDER_WIDTH)
+            .rounded(self.radius + FLOWING_BORDER_WIDTH);
 
         if !self.highlighted {
             return frame.child(self.child).into_any_element();
         }
 
-        // 子要素の塗りが半透明でもグラデーションが内部まで透けないよう、
-        // 不透明な背景で背後を覆う。
-        let inner = div()
-            .rounded(self.radius)
-            .overflow_hidden()
-            .bg(cx.theme().background)
-            .child(self.child);
+        let radius = self.radius.as_f32();
+        let fill = self.fill;
 
-        let frame = frame.child(inner);
-        let frame = if self.shadow {
-            frame.shadow_sm()
+        let inner = if fill {
+            div()
+                .relative()
+                .rounded(self.radius)
+                .overflow_hidden()
+                .bg(flowing_fill())
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(FLOWING_TOP_LIGHT, 0.0),
+                            linear_color_stop(FLOWING_TOP_LIGHT.opacity(0.0), 1.0),
+                        )),
+                )
+                .child(self.child)
         } else {
-            frame
+            div()
+                .rounded(self.radius)
+                .overflow_hidden()
+                .child(self.child)
         };
 
         frame
+            .child(inner)
             .with_animation(
                 self.animation_id,
                 Animation::new(FLOWING_DURATION).repeat(),
-                |this, delta| this.bg(flowing_background(delta)),
+                move |this, delta| {
+                    this.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                paint_flowing_light(bounds, radius, delta, fill, window);
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                },
             )
             .into_any_element()
     }
 }
 
-/// ボタンを流光枠で囲むラッパー。
+/// ボタンを流光で囲むラッパー。
 ///
-/// ボタンは角丸の流光枠で囲み、強調しないときは透明な枠だけを確保して
-/// ボタンの大きさを変えない。
+/// ボタンは黒い地に白い文字・アイコンで置き、虹色の光が縁を巡る。
+/// 強調しないときは透明な余白だけを確保してボタンの大きさを変えない。
 #[derive(IntoElement)]
 pub(crate) struct FlowingLightButton {
     frame: FlowingLightFrame,
@@ -123,7 +168,7 @@ impl FlowingLightButton {
     /// `id` は包むボタンの識別子。アニメーションの識別子はここから導く。
     pub(crate) fn new(id: &'static str, highlighted: bool, child: impl IntoElement) -> Self {
         Self {
-            frame: FlowingLightFrame::with_radius(id, highlighted, px(0.), child),
+            frame: FlowingLightFrame::with_radius(id, highlighted, px(0.0), child).filled(),
         }
     }
 }
@@ -131,55 +176,366 @@ impl FlowingLightButton {
 impl RenderOnce for FlowingLightButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut frame = self.frame;
-        if frame.radius == px(0.) {
+        if frame.radius == px(0.0) {
             frame.radius = cx.theme().radius;
         }
         <FlowingLightFrame as RenderOnce>::render(frame, window, cx)
     }
 }
 
-/// 位相 `delta`（0.0〜1.0）での流光グラデーション。
-///
-/// 色は青・空色・紫を巡り、角度は1周で360度回るため、端点では滑らかにつながる。
-fn flowing_background(delta: f32) -> Background {
-    linear_gradient(
-        135.0 + delta * 360.0,
-        linear_color_stop(flowing_color(delta), 0.0),
-        linear_color_stop(flowing_color(delta + 0.5), 1.0),
-    )
+#[derive(Clone, Copy)]
+struct PointF {
+    x: f32,
+    y: f32,
 }
 
-/// 位相 `phase` での色。巡回するため 1.0 は 0.0 と同じ色になる。
-fn flowing_color(phase: f32) -> Hsla {
-    let scaled = phase.rem_euclid(1.0) * FLOWING_COLORS.len() as f32;
-    let index = scaled.floor() as usize % FLOWING_COLORS.len();
-    let next = (index + 1) % FLOWING_COLORS.len();
-    lerp_hsla(FLOWING_COLORS[index], FLOWING_COLORS[next], scaled.fract())
+/// 位相 `phase`（0.0〜1.0）でのスペクトラム色。
+fn spectrum_color(phase: f32) -> Hsla {
+    let scaled = phase.rem_euclid(1.0) * (FLOWING_SPECTRUM.len() - 1) as f32;
+    let index = (scaled.floor() as usize).min(FLOWING_SPECTRUM.len() - 2);
+    let t = scaled - index as f32;
+    let from = FLOWING_SPECTRUM[index];
+    let to = FLOWING_SPECTRUM[index + 1];
+    Hsla::from(Rgba {
+        r: from[0] + (to[0] - from[0]) * t,
+        g: from[1] + (to[1] - from[1]) * t,
+        b: from[2] + (to[2] - from[2]) * t,
+        a: 1.0,
+    })
 }
 
-fn lerp_hsla(from: Hsla, to: Hsla, t: f32) -> Hsla {
-    Hsla {
-        h: from.h + (to.h - from.h) * t,
-        s: from.s + (to.s - from.s) * t,
-        l: from.l + (to.l - from.l) * t,
-        a: from.a + (to.a - from.a) * t,
+/// 境界ぼかしを模した滲みの不透明度。
+fn glow_opacity(distance_from_outer_edge: f32) -> f32 {
+    let normal = |x: f32| {
+        // Abramowitz-Stegun の近似式。
+        let sign = if x < 0.0 { -1.0 } else { 1.0 };
+        let x = x.abs() / std::f32::consts::SQRT_2;
+        let t = 1.0 / (1.0 + 0.3275911 * x);
+        let y = 1.0
+            - (((((1.061_405_4 * t - 1.453_152) * t) + 1.421_413_7) * t - 0.284_496_72) * t
+                + 0.254_829_6)
+                * t
+                * (-x * x).exp();
+        0.5 * (1.0 + sign * y)
+    };
+    let stroke = 3.0;
+    let z = distance_from_outer_edge / GLOW_SIGMA;
+    let profile = normal(z) - normal((distance_from_outer_edge - stroke) / GLOW_SIGMA);
+    GLOW_PEAK_OPACITY * profile
+}
+
+/// 流光の滲みと縁を描く。
+fn paint_flowing_light(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    phase: f32,
+    filled: bool,
+    window: &mut Window,
+) {
+    let rect = RectF {
+        left: bounds.origin.x.as_f32(),
+        top: bounds.origin.y.as_f32(),
+        right: bounds.origin.x.as_f32() + bounds.size.width.as_f32(),
+        bottom: bounds.origin.y.as_f32() + bounds.size.height.as_f32(),
+    };
+    let base_radius = radius + FLOWING_BORDER_WIDTH.as_f32();
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+
+    let segments = SegmentCounts::for_rect(width, height);
+
+    // 滲みは縁の外側と内側へ広がる。黒い地を描くボタンでは地が内側を覆うため、
+    // 見えるのは外側の滲みだけになる。
+    let outer_end = if filled { 0.0 } else { GLOW_INNER_REACH };
+    let mut d = -GLOW_OUTER_REACH;
+    while d < outer_end - 0.001 {
+        let d0 = d;
+        let d1 = (d + GLOW_BAND_WIDTH).min(outer_end);
+        let center = (d0 + d1) / 2.0;
+        let alpha = glow_opacity(center);
+        if alpha > 0.002 {
+            paint_band(
+                &rect,
+                base_radius,
+                Band {
+                    outer_inset: d0,
+                    inner_inset: d1,
+                    opacity: alpha,
+                },
+                phase,
+                segments,
+                window,
+            );
+        }
+        d = d1;
+    }
+
+    // 縁の光。
+    paint_band(
+        &rect,
+        base_radius,
+        Band {
+            outer_inset: 0.0,
+            inner_inset: FLOWING_BORDER_WIDTH.as_f32(),
+            opacity: 1.0,
+        },
+        phase,
+        segments,
+        window,
+    );
+}
+
+#[derive(Clone, Copy)]
+struct SegmentCounts {
+    horizontal: usize,
+    vertical: usize,
+    corner: usize,
+}
+
+impl SegmentCounts {
+    fn for_rect(width: f32, height: f32) -> Self {
+        Self {
+            horizontal: ((width / 24.0).ceil() as usize).clamp(8, 56),
+            vertical: ((height / 24.0).ceil() as usize).clamp(2, 16),
+            corner: 6,
+        }
+    }
+}
+
+struct RectF {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+/// 縮小・拡大した角丸矩形の周上の点を、各辺と角で同じ分割数になるように返す。
+fn boundary_points(
+    rect: &RectF,
+    base_radius: f32,
+    inset: f32,
+    counts: SegmentCounts,
+    corner_segments: usize,
+) -> Vec<PointF> {
+    let left = rect.left + inset;
+    let top = rect.top + inset;
+    let right = rect.right - inset;
+    let bottom = rect.bottom - inset;
+    let width = right - left;
+    let height = bottom - top;
+    let radius = (base_radius - inset).clamp(0.0, width.min(height) / 2.0);
+    let mut points = Vec::new();
+
+    // 上辺 → 右上角 → 右辺 → 右下角 → 下辺 → 左下角 → 左辺 → 左上角。
+    push_line(
+        &mut points,
+        PointF {
+            x: left + radius,
+            y: top,
+        },
+        PointF {
+            x: right - radius,
+            y: top,
+        },
+        counts.horizontal,
+    );
+    push_arc(
+        &mut points,
+        right - radius,
+        top + radius,
+        radius,
+        -std::f32::consts::FRAC_PI_2,
+        corner_segments,
+    );
+    push_line(
+        &mut points,
+        PointF {
+            x: right,
+            y: top + radius,
+        },
+        PointF {
+            x: right,
+            y: bottom - radius,
+        },
+        counts.vertical,
+    );
+    push_arc(
+        &mut points,
+        right - radius,
+        bottom - radius,
+        radius,
+        0.0,
+        corner_segments,
+    );
+    push_line(
+        &mut points,
+        PointF {
+            x: right - radius,
+            y: bottom,
+        },
+        PointF {
+            x: left + radius,
+            y: bottom,
+        },
+        counts.horizontal,
+    );
+    push_arc(
+        &mut points,
+        left + radius,
+        bottom - radius,
+        radius,
+        std::f32::consts::FRAC_PI_2,
+        corner_segments,
+    );
+    push_line(
+        &mut points,
+        PointF {
+            x: left,
+            y: bottom - radius,
+        },
+        PointF {
+            x: left,
+            y: top + radius,
+        },
+        counts.vertical,
+    );
+    push_arc(
+        &mut points,
+        left + radius,
+        top + radius,
+        radius,
+        std::f32::consts::PI,
+        corner_segments,
+    );
+    points
+}
+
+fn push_line(points: &mut Vec<PointF>, from: PointF, to: PointF, segments: usize) {
+    for i in 0..segments {
+        let t = i as f32 / segments as f32;
+        points.push(PointF {
+            x: from.x + (to.x - from.x) * t,
+            y: from.y + (to.y - from.y) * t,
+        });
+    }
+}
+
+fn push_arc(points: &mut Vec<PointF>, cx: f32, cy: f32, radius: f32, start: f32, segments: usize) {
+    for i in 0..segments {
+        let angle = start + (std::f32::consts::FRAC_PI_2) * i as f32 / segments as f32;
+        points.push(PointF {
+            x: cx + radius * angle.cos(),
+            y: cy + radius * angle.sin(),
+        });
+    }
+}
+
+/// 滲みまたは縁の1本の帯。
+#[derive(Clone, Copy)]
+struct Band {
+    outer_inset: f32,
+    inner_inset: f32,
+    opacity: f32,
+}
+
+fn paint_band(
+    rect: &RectF,
+    base_radius: f32,
+    band: Band,
+    phase: f32,
+    counts: SegmentCounts,
+    window: &mut Window,
+) {
+    let Band {
+        outer_inset,
+        inner_inset,
+        opacity,
+    } = band;
+    if rect.right - rect.left <= outer_inset * 2.0 || rect.bottom - rect.top <= outer_inset * 2.0 {
+        return;
+    }
+    let corner_segments = if opacity < 0.999 {
+        counts.corner.min(4)
+    } else {
+        counts.corner
+    };
+    let outer_points = boundary_points(rect, base_radius, outer_inset, counts, corner_segments);
+    let inner_points = boundary_points(rect, base_radius, inner_inset, counts, corner_segments);
+    let count = outer_points.len();
+    let cx = (rect.left + rect.right) / 2.0;
+    let cy = (rect.top + rect.bottom) / 2.0;
+
+    for i in 0..count {
+        let next = (i + 1) % count;
+        let o0 = outer_points[i];
+        let o1 = outer_points[next];
+        let i0 = inner_points[i];
+        let i1 = inner_points[next];
+        let mx = (o0.x + o1.x + i0.x + i1.x) / 4.0;
+        let my = (o0.y + o1.y + i0.y + i1.y) / 4.0;
+        let angle = (my - cy).atan2(mx - cx);
+        let color = spectrum_color(angle / TAU - phase).opacity(opacity);
+
+        let mut builder = PathBuilder::fill();
+        builder.add_polygon(
+            &[
+                point(px(o0.x), px(o0.y)),
+                point(px(o1.x), px(o1.y)),
+                point(px(i1.x), px(i1.y)),
+                point(px(i0.x), px(i0.y)),
+            ],
+            true,
+        );
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, color);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FLOWING_BLUE, FLOWING_COLORS, FLOWING_SKY, flowing_color, lerp_hsla};
+    use super::{FLOWING_SPECTRUM, SegmentCounts, boundary_points, glow_opacity, spectrum_color};
 
     #[test]
-    fn flowing_color_wraps_at_one_cycle() {
-        assert_eq!(flowing_color(0.0), FLOWING_BLUE);
-        assert_eq!(flowing_color(1.0), FLOWING_BLUE);
-        assert_eq!(flowing_color(2.5), flowing_color(0.5));
+    fn spectrum_color_wraps_at_one_cycle() {
+        let blue = spectrum_color(0.0);
+        assert_eq!(blue, spectrum_color(1.0));
+        assert_eq!(spectrum_color(2.5), spectrum_color(0.5));
     }
 
     #[test]
-    fn flowing_color_interpolates_between_palette_entries() {
-        let middle = flowing_color(0.5 / FLOWING_COLORS.len() as f32);
-        assert_eq!(middle, lerp_hsla(FLOWING_BLUE, FLOWING_SKY, 0.5));
+    fn spectrum_color_interpolates_rgb_entries() {
+        let step = 1.0 / (FLOWING_SPECTRUM.len() - 1) as f32;
+        let middle = spectrum_color(step / 2.0);
+        let from = spectrum_color(0.0);
+        assert!(middle.h != from.h);
+        assert!((middle.a - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn glow_is_strongest_near_the_edge_and_fades_outward() {
+        let near = glow_opacity(0.0);
+        let far = glow_opacity(-7.0);
+        assert!(near > far);
+        assert!(near > 0.0);
+        assert!(far < 0.05);
+    }
+
+    #[test]
+    fn boundary_points_keep_the_same_count_across_insets() {
+        let rect = super::RectF {
+            left: 0.0,
+            top: 0.0,
+            right: 400.0,
+            bottom: 40.0,
+        };
+        let counts = SegmentCounts::for_rect(400.0, 40.0);
+        let outer = boundary_points(&rect, 20.0, 0.0, counts, counts.corner);
+        let inner = boundary_points(&rect, 20.0, 2.0, counts, counts.corner);
+        assert_eq!(outer.len(), inner.len());
+        assert!(!outer.is_empty());
     }
 }

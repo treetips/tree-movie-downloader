@@ -553,9 +553,7 @@ fn queue_row(
         .into_any_element();
 
     if is_running {
-        FlowingLightFrame::new(format!("queue-row-{}", item.id()), true, row)
-            .without_shadow()
-            .into_any_element()
+        FlowingLightFrame::new(format!("queue-row-{}", item.id()), true, row).into_any_element()
     } else {
         row
     }
