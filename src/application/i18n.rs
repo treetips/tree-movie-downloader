@@ -601,8 +601,8 @@ fn english(japanese: &str) -> &str {
         }
         "URLを追加" => "Add URLs",
         "キューに追加" => "Add to queue",
-        "http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。動画URLに list= が付いている場合は、その動画だけをダウンロードします。同じURLは重複して追加できません。" => {
-            "Paste one URL starting with http:// or https:// per line. Videos, channels, and playlists are supported. Lines that do not start with these are ignored. If a video URL contains list=, only that video is downloaded. Duplicate URLs are ignored."
+        "http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。YouTubeの再生リストURL（list= 付きの動画URLを含む）は、再生リスト内の各動画URLに展開して追加します。同じURLは重複して追加できません。" => {
+            "Paste one URL starting with http:// or https:// per line. Videos, channels, and playlists are supported. Lines that do not start with these are ignored. YouTube playlist URLs (including video URLs with list=) are expanded into each video URL in the playlist. Duplicate URLs are ignored."
         }
         "http:// または https:// で始まるURLを1行に1件入力してください" => {
             "Enter one URL starting with http:// or https:// per line"
@@ -615,6 +615,10 @@ fn english(japanese: &str) -> &str {
         }
         "{}件をキューに追加しました。画質などを確認して「開始する」を押してください。" => {
             "Added {} item(s) to the queue. Check the quality settings and press Start."
+        }
+        "再生リストを取得しています…" => "Loading the playlist…",
+        "{}件をキューに追加しました。{}件の再生リストを取得できませんでした（{}）" => {
+            "Added {} item(s) to the queue. Could not load {} playlist(s) ({})."
         }
         "設定を保存できませんでした: {}" => "Could not save settings: {}",
         "キューを開始しました（サイトごとに1件ずつ処理）" => {

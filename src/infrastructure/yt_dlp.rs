@@ -1440,6 +1440,86 @@ fn find_yt_dlp() -> Option<PathBuf> {
     None
 }
 
+/// 再生リストに含まれる動画IDを yt-dlp で取得し、動画URLへ変換する。
+///
+/// ブラウザCookieを渡すと、ログインが必要な再生リストも取得できる。
+pub(crate) fn load_playlist_video_urls(
+    url: &str,
+    cookies_from_browser: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let yt_dlp = find_yt_dlp().ok_or_else(|| {
+        "yt-dlpが見つかりません。アプリを再起動してツールの準備をやり直してください。".to_string()
+    })?;
+    let mut command = Command::new(yt_dlp);
+    if let Some(deno) = deno_location() {
+        apply_js_runtime_args(&mut command, &deno);
+    }
+    let browser = env_cookies_from_browser().or_else(|| {
+        cookies_from_browser
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_string)
+    });
+    if let Some(browser) = browser {
+        command.arg("--cookies-from-browser").arg(browser);
+    }
+    configure_process_group(&mut command);
+    let child = command
+        .arg("--ignore-config")
+        .arg("--no-warnings")
+        .arg("--no-color")
+        .arg("--no-progress")
+        .arg("--skip-download")
+        .arg("--flat-playlist")
+        .arg("--socket-timeout")
+        .arg("20")
+        .arg("--output-na-placeholder")
+        .arg("")
+        .arg("--print")
+        .arg("%(id)s")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("yt-dlpを起動できませんでした: {error}"))?;
+
+    let pid = Arc::new(AtomicU32::new(child.id()));
+    let finished = Arc::new(AtomicBool::new(false));
+    let output = wait_for_child_output(child, &pid, &finished, PROBE_TIMEOUT)
+        .ok_or_else(|| "yt-dlpで再生リストを取得する処理がタイムアウトしました。".to_string())?;
+    if !output.status.success() {
+        return Err(
+            "yt-dlpで再生リストを取得できませんでした。非公開・メンバー限定の場合は、設定画面の「ブラウザのCookie」でログイン済みブラウザを選んでください。"
+                .to_string(),
+        );
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+    for id in stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if id.len() == 11
+            && id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            && seen.insert(id.to_string())
+        {
+            urls.push(format!("https://www.youtube.com/watch?v={id}"));
+        }
+    }
+    if urls.is_empty() {
+        return Err(
+            "yt-dlpで再生リストから動画を取得できませんでした。非公開・メンバー限定の可能性があります。"
+                .to_string(),
+        );
+    }
+    Ok(urls)
+}
+
 /// yt-dlp へ `--ffmpeg-location` で渡す、管理下の ffmpeg ディレクトリ。
 fn ffmpeg_location() -> Option<PathBuf> {
     let paths = ToolPaths::from_env();

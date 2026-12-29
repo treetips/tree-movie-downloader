@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::application::download::engine::{CompletionReporter, DownloadEngine, ThumbnailLoader};
+use crate::application::download::playlist::PlaylistLoader;
 use crate::application::files::FileLauncher;
 use crate::application::services::AppServices;
 use crate::application::settings::{AppResources, SettingsStore};
@@ -10,6 +11,7 @@ use crate::application::tools::ManagedTools;
 use crate::application::updates::AppUpdater;
 use crate::application::wallpaper::WallpaperDecoder;
 use crate::infrastructure::file_actions::MacFileLauncher;
+use crate::infrastructure::playlist::HttpPlaylistLoader;
 use crate::infrastructure::session::JsonSessionStore;
 use crate::infrastructure::settings::{FileAppResources, JsonSettingsStore, default_downloads_dir};
 use crate::infrastructure::thumbnail::HttpThumbnailLoader;
@@ -30,6 +32,7 @@ pub(crate) fn build_services() -> AppServices {
     ));
     let files: Arc<dyn FileLauncher> = Arc::new(MacFileLauncher::new());
     let thumbnails: Arc<dyn ThumbnailLoader> = Arc::new(HttpThumbnailLoader::new());
+    let playlist_loader: Arc<dyn PlaylistLoader> = Arc::new(HttpPlaylistLoader::new());
     let wallpaper_decoder: Arc<dyn WallpaperDecoder> = Arc::new(ImageWallpaperDecoder::new());
 
     let services = AppServices {
@@ -42,6 +45,7 @@ pub(crate) fn build_services() -> AppServices {
         completion_reporter,
         files,
         thumbnails,
+        playlist_loader,
         wallpaper_decoder,
         default_destination: default_downloads_dir(),
     };
