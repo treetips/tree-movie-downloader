@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::application::download::playlist::{
-    PlaylistLoader, parse_playlist_video_urls, playlist_fetch_url,
+    ParsedPlaylistPage, PlaylistLoader, parse_playlist_page, playlist_fetch_url,
 };
 use crate::infrastructure::yt_dlp::load_playlist_video_urls;
 
@@ -30,19 +30,30 @@ impl PlaylistLoader for HttpPlaylistLoader {
     ) -> Result<Vec<String>, String> {
         let fetch_url = playlist_fetch_url(url)
             .ok_or_else(|| "YouTubeの再生リストURLではありません。".to_string())?;
-        match load_from_html(&fetch_url) {
+        let html_result = load_from_html(&fetch_url);
+        if let Ok(page) = &html_result
+            && !page.urls.is_empty()
+            && !page.has_more
+        {
+            return Ok(page.urls.clone());
+        }
+        let html_error = match html_result {
+            Ok(page) if page.urls.is_empty() => {
+                "再生リストから動画を取得できませんでした。非公開・メンバー限定の可能性があります。"
+                    .to_string()
+            }
+            Ok(_) => "再生リストが長いため、yt-dlpで全件取得できませんでした。".to_string(),
+            Err(error) => error,
+        };
+        match load_playlist_video_urls(&fetch_url, cookies_from_browser) {
             Ok(urls) if !urls.is_empty() => Ok(urls),
-            Ok(_) => load_playlist_video_urls(&fetch_url, cookies_from_browser),
-            Err(html_error) => match load_playlist_video_urls(&fetch_url, cookies_from_browser) {
-                Ok(urls) if !urls.is_empty() => Ok(urls),
-                Ok(_) => Err(html_error),
-                Err(yt_dlp_error) => Err(format!("{html_error} {yt_dlp_error}")),
-            },
+            Ok(_) => Err(html_error),
+            Err(yt_dlp_error) => Err(format!("{html_error} {yt_dlp_error}")),
         }
     }
 }
 
-fn load_from_html(fetch_url: &str) -> Result<Vec<String>, String> {
+fn load_from_html(fetch_url: &str) -> Result<ParsedPlaylistPage, String> {
     let response = playlist_agent()
         .get(fetch_url)
         .header("Accept-Language", "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7")
@@ -66,14 +77,7 @@ fn load_from_html(fetch_url: &str) -> Result<Vec<String>, String> {
         return Err("再生リストのページサイズが大きすぎます。".into());
     }
     let html = String::from_utf8_lossy(&bytes);
-    let urls = parse_playlist_video_urls(&html);
-    if urls.is_empty() {
-        return Err(
-            "再生リストから動画を取得できませんでした。非公開・メンバー限定の可能性があります。"
-                .into(),
-        );
-    }
-    Ok(urls)
+    Ok(parse_playlist_page(&html))
 }
 
 fn playlist_agent() -> &'static ureq::Agent {

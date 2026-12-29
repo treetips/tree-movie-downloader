@@ -56,23 +56,56 @@ pub(crate) fn single_video_fallback_url(url: &str) -> Option<String> {
     Some(format!("https://www.youtube.com/watch?v={id}"))
 }
 
-/// 再生リストページのHTMLから動画URLを抽出する。
+/// 再生リストページの解析結果。
+pub(crate) struct ParsedPlaylistPage {
+    pub(crate) urls: Vec<String>,
+    /// 続きページがある場合、この結果は先頭ページ分だけを含む。
+    pub(crate) has_more: bool,
+}
+
+/// 再生リストページのHTMLから動画URLと続きの有無を抽出する。
 ///
 /// 画面のDOM構造は変わりやすいため、まず埋め込みJSON（ytInitialData）から
 /// 構造化データを読み取る。見つからない場合だけ、`id="items"` かつ
 /// `playlist-items` クラスを持つ要素内のリンクを読む。
-pub(crate) fn parse_playlist_video_urls(html: &str) -> Vec<String> {
+pub(crate) fn parse_playlist_page(html: &str) -> ParsedPlaylistPage {
     let mut ids = Vec::new();
+    let mut has_more = false;
     if let Some(data) = extract_yt_initial_data(html) {
         collect_json_video_ids(&data, &mut ids);
+        has_more = json_has_continuation(&data);
     }
     if ids.is_empty() {
         collect_dom_video_ids(html, &mut ids);
     }
-    dedupe_video_ids(ids)
+    let urls = dedupe_video_ids(ids)
         .into_iter()
         .map(|id| format!("https://www.youtube.com/watch?v={id}"))
-        .collect()
+        .collect();
+    ParsedPlaylistPage { urls, has_more }
+}
+
+/// 再生リストページのHTMLから動画URLだけを抽出する。
+#[cfg(test)]
+pub(crate) fn parse_playlist_video_urls(html: &str) -> Vec<String> {
+    parse_playlist_page(html).urls
+}
+
+fn json_has_continuation(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("continuationCommand")
+                || map.contains_key("continuationItemRenderer")
+                || map.contains_key("continuationItemViewModel")
+                || map.contains_key("continuationEndpoint")
+            {
+                return true;
+            }
+            map.values().any(json_has_continuation)
+        }
+        Value::Array(items) => items.iter().any(json_has_continuation),
+        _ => false,
+    }
 }
 
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -452,6 +485,20 @@ mod tests {
                 "https://www.youtube.com/watch?v=bbbbbbbbbbb",
             ]
         );
+    }
+
+    #[test]
+    fn detects_continuation_for_long_playlists() {
+        let html = r#"<script>var ytInitialData = {"contents":[
+            {"lockupViewModel":{"contentId":"abcdefghijk","contentType":"LOCKUP_CONTENT_TYPE_VIDEO"}},
+            {"continuationItemViewModel":{"continuationCommand":{"innertubeCommand":{"continuationCommand":{"token":"next"}}}}}
+        ]};</script>"#;
+        let page = parse_playlist_page(html);
+        assert_eq!(
+            page.urls,
+            vec!["https://www.youtube.com/watch?v=abcdefghijk"]
+        );
+        assert!(page.has_more);
     }
 
     #[test]

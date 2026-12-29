@@ -1425,8 +1425,12 @@ impl AppView {
                                                 .background_spawn(async move {
                                                     let mut expanded = Vec::new();
                                                     let mut seen = HashSet::new();
+                                                    let mut seen_input = HashSet::new();
                                                     let mut failures = Vec::new();
-                                                    for url in input_urls {
+                                                    for url in input_urls
+                                                        .into_iter()
+                                                        .filter(|url| seen_input.insert(url.clone()))
+                                                    {
                                                         if playlist_fetch_url(&url).is_some() {
                                                             match loader.load_video_urls(
                                                                 &url,
@@ -1463,43 +1467,49 @@ impl AppView {
                                             let _ = cx.update_window(
                                                 window_handle,
                                                 |_, window, cx| {
-                                                    let added =
-                                                        if expanded_text.trim().is_empty() {
-                                                            0
-                                                        } else {
-                                                            task_model.update(cx, |model, cx| {
-                                                                let added = model.add_urls_with(
-                                                                    &expanded_text,
-                                                                    quality,
-                                                                    audio,
-                                                                    video_container,
-                                                                    video_codec,
-                                                                    video_priority,
-                                                                    audio_container,
-                                                                    audio_codec,
-                                                                    audio_priority,
-                                                                    &destination,
-                                                                );
-                                                                if added > 0 {
-                                                                    cx.emit(QueueEvent::Changed);
-                                                                    cx.notify();
-                                                                }
-                                                                added
-                                                            })
-                                                        };
+                                                    let allowed = task_view
+                                                        .read_with(cx, |view, cx| !view.running(cx))
+                                                        .unwrap_or(false);
+                                                    let added = if !allowed
+                                                        || expanded_text.trim().is_empty()
+                                                    {
+                                                        0
+                                                    } else {
+                                                        task_model.update(cx, |model, cx| {
+                                                            let added = model.add_urls_with(
+                                                                &expanded_text,
+                                                                quality,
+                                                                audio,
+                                                                video_container,
+                                                                video_codec,
+                                                                video_priority,
+                                                                audio_container,
+                                                                audio_codec,
+                                                                audio_priority,
+                                                                &destination,
+                                                            );
+                                                            if added > 0 {
+                                                                cx.emit(QueueEvent::Changed);
+                                                                cx.notify();
+                                                            }
+                                                            added
+                                                        })
+                                                    };
                                                     let _ = task_view.update(cx, |this, cx| {
                                                         this.resolving_urls = false;
                                                         cx.notify();
                                                     });
-                                                    if added == 0 {
+                                                    if !allowed {
+                                                        window.push_notification(
+                                                            Notification::warning(t(
+                                                                "実行中はURLを追加できません",
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    } else if added == 0 {
                                                         let message = failures
                                                             .first()
-                                                            .map(|error| {
-                                                                tf!(
-                                                                    "再生リストを取得できませんでした: {}",
-                                                                    error
-                                                                )
-                                                            })
+                                                            .cloned()
                                                             .unwrap_or_else(|| {
                                                                 t(
                                                                     "追加できるURLがありません。URLの形式や重複を確認してください。",

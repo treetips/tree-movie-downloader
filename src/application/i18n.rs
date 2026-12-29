@@ -617,7 +617,6 @@ fn english(japanese: &str) -> &str {
             "Added {} item(s) to the queue. Check the quality settings and press Start."
         }
         "再生リストを取得しています…" => "Loading the playlist…",
-        "再生リストを取得できませんでした: {}" => "Could not load the playlist: {}",
         "{}件をキューに追加しました。{}件の再生リストを取得できませんでした（{}）" => {
             "Added {} item(s) to the queue. Could not load {} playlist(s) ({})."
         }

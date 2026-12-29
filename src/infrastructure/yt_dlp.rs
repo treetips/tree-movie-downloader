@@ -1454,10 +1454,13 @@ pub(crate) fn load_playlist_video_urls(
     if let Some(deno) = deno_location() {
         apply_js_runtime_args(&mut command, &deno);
     }
-    if let Some(browser) = cookies_from_browser
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-    {
+    let browser = env_cookies_from_browser().or_else(|| {
+        cookies_from_browser
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_string)
+    });
+    if let Some(browser) = browser {
         command.arg("--cookies-from-browser").arg(browser);
     }
     configure_process_group(&mut command);
