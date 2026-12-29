@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::application::download::engine::{CompletionReporter, DownloadEngine, ThumbnailLoader};
+use crate::application::download::playlist::PlaylistLoader;
 use crate::application::files::FileLauncher;
 use crate::application::session::SessionStore;
 use crate::application::settings::{AppResources, SettingsStore};
@@ -21,6 +22,7 @@ pub(crate) struct AppServices {
     pub(crate) completion_reporter: Arc<dyn CompletionReporter>,
     pub(crate) files: Arc<dyn FileLauncher>,
     pub(crate) thumbnails: Arc<dyn ThumbnailLoader>,
+    pub(crate) playlist_loader: Arc<dyn PlaylistLoader>,
     pub(crate) wallpaper_decoder: Arc<dyn WallpaperDecoder>,
     pub(crate) default_destination: String,
 }

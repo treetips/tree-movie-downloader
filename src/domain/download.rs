@@ -827,6 +827,7 @@ pub(crate) fn nonempty_metadata(value: Option<&str>) -> Option<&str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 

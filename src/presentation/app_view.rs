@@ -2,6 +2,7 @@
 
 use crate::application::i18n::t;
 use crate::tf;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::application::download::playlist::{playlist_fetch_url, single_video_fallback_url};
 use crate::application::files::FileLauncher;
 use crate::application::services::AppServices;
 use crate::application::session::{SessionDialogState, SessionSnapshot};
@@ -39,7 +41,7 @@ use crate::application::wallpaper::WallpaperDecoder;
 use crate::domain::app::{APP_DISPLAY_NAME, APP_NAME};
 use crate::domain::download::{
     AudioCodecPreset, Container, DEFAULT_AUDIO_CONTAINER, DEFAULT_CONTAINER, DEFAULT_QUALITY,
-    ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index,
+    ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index, is_http_url,
     video_priority_label,
 };
 use crate::domain::settings::{WallpaperSource, WindowSize};
@@ -95,6 +97,7 @@ pub struct AppView {
     add_dialog: Option<SessionDialogState>,
     add_dialog_restored: bool,
     add_dialog_opened: bool,
+    resolving_urls: bool,
     url_input: Entity<TextareaState>,
     add_quality: Entity<SelectState<Vec<&'static str>>>,
     add_video_container: Entity<SelectState<Vec<&'static str>>>,
@@ -440,6 +443,7 @@ impl AppView {
             add_dialog,
             add_dialog_restored,
             add_dialog_opened: false,
+            resolving_urls: false,
             services,
             url_input,
             add_quality,
@@ -1238,7 +1242,7 @@ impl AppView {
                                         .text_xs()
                                         .text_color(dialog_cx.theme().muted_foreground)
                                         .child(
-                                            t("http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。動画URLに list= が付いている場合は、その動画だけをダウンロードします。同じURLは重複して追加できません。"),
+                                            t("http:// または https:// で始まるURLを1行に1件ずつ貼り付けてください。動画・チャンネル・プレイリストに対応します。これらで始まらない行は追加しません。YouTubeの再生リストURL（list= 付きの動画URLを含む）は、再生リスト内の各動画URLに展開して追加します。同じURLは重複して追加できません。"),
                                         ),
                                 )
                                 .child(
@@ -1269,6 +1273,13 @@ impl AppView {
                                     if confirm_view.read(cx).running(cx) {
                                         window.push_notification(
                                             Notification::warning(t("実行中はURLを追加できません")),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    if confirm_view.read(cx).resolving_urls {
+                                        window.push_notification(
+                                            Notification::info(t("再生リストを取得しています…")),
                                             cx,
                                         );
                                         return;
@@ -1353,6 +1364,15 @@ impl AppView {
                                                 .cloned()
                                         })
                                         .unwrap_or_default();
+                                    let input_urls: Vec<String> = value
+                                        .lines()
+                                        .map(str::trim)
+                                        .filter(|line| is_http_url(line))
+                                        .map(str::to_string)
+                                        .collect();
+                                    let has_playlist = input_urls
+                                        .iter()
+                                        .any(|url| playlist_fetch_url(url).is_some());
                                     confirm_view.update(cx, |this, _cx| {
                                         this.add_dialog = Some(SessionDialogState {
                                             quality: quality.index(),
@@ -1369,7 +1389,153 @@ impl AppView {
                                             destination: destination.clone(),
                                             url: value.to_string(),
                                         });
+                                        if has_playlist {
+                                            this.resolving_urls = true;
+                                        }
                                     });
+
+                                    if has_playlist {
+                                        let loader =
+                                            confirm_view.read(cx).services.playlist_loader.clone();
+                                        let cookies_from_browser = {
+                                            let view = confirm_view.read(cx);
+                                            view.services
+                                                .settings
+                                                .cached()
+                                                .or_else(|| {
+                                                    view.settings_data
+                                                        .as_ref()
+                                                        .map(|data| data.settings.clone())
+                                                })
+                                                .unwrap_or_default()
+                                                .cookies_from_browser
+                                                .yt_dlp_value()
+                                                .map(str::to_string)
+                                        };
+                                        let task_view = confirm_view.downgrade();
+                                        let task_model = add_model.clone();
+                                        let window_handle = window.window_handle();
+                                        window.close_dialog(cx);
+                                        window.push_notification(
+                                            Notification::info(t("再生リストを取得しています…")),
+                                            cx,
+                                        );
+                                        cx.spawn(async move |cx| {
+                                            let (expanded, failures) = cx
+                                                .background_spawn(async move {
+                                                    let mut expanded = Vec::new();
+                                                    let mut seen = HashSet::new();
+                                                    let mut failures = Vec::new();
+                                                    for url in input_urls {
+                                                        if playlist_fetch_url(&url).is_some() {
+                                                            match loader.load_video_urls(
+                                                                &url,
+                                                                cookies_from_browser.as_deref(),
+                                                            ) {
+                                                                Ok(urls) => {
+                                                                    for url in urls {
+                                                                        if seen.insert(url.clone())
+                                                                        {
+                                                                            expanded.push(url);
+                                                                        }
+                                                                    }
+                                                                }
+                                                                Err(error) => {
+                                                                    if let Some(fallback) =
+                                                                        single_video_fallback_url(
+                                                                            &url,
+                                                                        )
+                                                                        && seen.insert(fallback.clone())
+                                                                    {
+                                                                        expanded.push(fallback);
+                                                                    }
+                                                                    failures.push(error);
+                                                                }
+                                                            }
+                                                        } else if seen.insert(url.clone()) {
+                                                            expanded.push(url);
+                                                        }
+                                                    }
+                                                    (expanded, failures)
+                                                })
+                                                .await;
+                                            let expanded_text = expanded.join("\n");
+                                            let _ = cx.update_window(
+                                                window_handle,
+                                                |_, window, cx| {
+                                                    let added =
+                                                        if expanded_text.trim().is_empty() {
+                                                            0
+                                                        } else {
+                                                            task_model.update(cx, |model, cx| {
+                                                                let added = model.add_urls_with(
+                                                                    &expanded_text,
+                                                                    quality,
+                                                                    audio,
+                                                                    video_container,
+                                                                    video_codec,
+                                                                    video_priority,
+                                                                    audio_container,
+                                                                    audio_codec,
+                                                                    audio_priority,
+                                                                    &destination,
+                                                                );
+                                                                if added > 0 {
+                                                                    cx.emit(QueueEvent::Changed);
+                                                                    cx.notify();
+                                                                }
+                                                                added
+                                                            })
+                                                        };
+                                                    let _ = task_view.update(cx, |this, cx| {
+                                                        this.resolving_urls = false;
+                                                        cx.notify();
+                                                    });
+                                                    if added == 0 {
+                                                        let message = failures
+                                                            .first()
+                                                            .map(|error| {
+                                                                tf!(
+                                                                    "再生リストを取得できませんでした: {}",
+                                                                    error
+                                                                )
+                                                            })
+                                                            .unwrap_or_else(|| {
+                                                                t(
+                                                                    "追加できるURLがありません。URLの形式や重複を確認してください。",
+                                                                )
+                                                                .to_string()
+                                                            });
+                                                        window.push_notification(
+                                                            Notification::warning(message),
+                                                            cx,
+                                                        );
+                                                    } else if failures.is_empty() {
+                                                        window.push_notification(
+                                                            Notification::success(tf!(
+                                                                "{}件をキューに追加しました。画質などを確認して「開始する」を押してください。",
+                                                                added
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    } else {
+                                                        window.push_notification(
+                                                            Notification::warning(tf!(
+                                                                "{}件をキューに追加しました。{}件の再生リストを取得できませんでした（{}）",
+                                                                added,
+                                                                failures.len(),
+                                                                failures[0]
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    }
+                                                },
+                                            );
+                                        })
+                                        .detach();
+                                        return;
+                                    }
+
                                     let added = add_model.update(cx, |model, cx| {
                                         let added = model.add_urls_with(
                                             &value,

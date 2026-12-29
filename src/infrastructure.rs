@@ -1,4 +1,5 @@
 pub mod file_actions;
+pub mod playlist;
 pub mod session;
 pub mod settings;
 pub mod thumbnail;
