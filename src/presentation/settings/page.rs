@@ -36,7 +36,7 @@ use crate::application::settings::{
 use crate::domain::app::{APP_DISPLAY_NAME, APP_VERSION};
 use crate::domain::settings::{
     AppSettings, AppearanceMode, CookieBrowser, DEFAULT_FILENAME_TEMPLATE, FontScale, Language,
-    ShuffleInterval, WallpaperSource, WindowSize,
+    QuickDownloadSettings, ShuffleInterval, WallpaperSource, WindowSize,
 };
 use crate::presentation::app_view::{APP_UPDATE_COMPLETED_MESSAGE, app_update_available_message};
 use crate::presentation::app_view_model::AppViewModel;
@@ -1085,6 +1085,10 @@ impl SettingsPage {
 
     pub(crate) fn set_window_size(&mut self, size: WindowSize) {
         self.settings.window_size = Some(size);
+    }
+
+    pub(crate) fn set_quick_download(&mut self, quick_download: QuickDownloadSettings) {
+        self.settings.quick_download = quick_download;
     }
 
     fn save(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {

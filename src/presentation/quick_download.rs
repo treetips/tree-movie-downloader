@@ -39,19 +39,23 @@ use crate::application::settings::{resolve_audio_priority, resolve_video_priorit
 use crate::domain::download::{
     AudioCodecPreset, AudioQuality, Container, DEFAULT_AUDIO, DEFAULT_AUDIO_CONTAINER,
     DEFAULT_CONTAINER, DEFAULT_QUALITY, ItemStatus, Quality, VideoCodecPreset,
-    audio_priority_label, compact_url, container_index, resolve_container, video_priority_label,
+    audio_container_from_index, audio_priority_label, compact_url, container_index,
+    resolve_container, video_priority_label,
 };
+use crate::domain::settings::QuickDownloadSettings;
 use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
 use crate::presentation::download::queue_view_model::{QueueEvent, QueueModel};
 use crate::presentation::download::video_preview::{PreviewSize, VideoPreview};
 use crate::presentation::updates::controller::UpdateController;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub(crate) enum QuickDownloadEvent {
     OpenBatch,
     OpenSettings,
+    /// 入力・選択値が変わったため、保存用スナップショットを読み直す。
+    Changed,
 }
 
 impl EventEmitter<QuickDownloadEvent> for QuickDownloadView {}
@@ -74,6 +78,8 @@ pub struct QuickDownloadView {
     default_container: Container,
     default_audio_container: Container,
     details_open: bool,
+    /// 起動時の初期値同期と保存値の復元が終わるまで、変更通知を抑止する。
+    suppress_changed: bool,
     error_expanded: bool,
     job_id: Option<u64>,
     validation_error: Option<QuickUrlError>,
@@ -146,6 +152,150 @@ impl QuickDownloadView {
             );
             state.set_selected_index(selected, window, cx);
         });
+        cx.notify();
+    }
+
+    fn emit_changed(&self, cx: &mut Context<Self>) {
+        if !self.suppress_changed {
+            cx.emit(QuickDownloadEvent::Changed);
+        }
+    }
+
+    /// 現在の入力・選択値を保存用にまとめる。
+    pub(crate) fn saved_settings(&self, cx: &Context<Self>) -> QuickDownloadSettings {
+        // 行番号ではなく画面に表示中の選択値を保存する（保存先一覧が古い場合も表示と一致させる）。
+        let destination = self
+            .destination
+            .read(cx)
+            .selected_value()
+            .map(|value| value.to_string())
+            .or_else(|| {
+                self.destination
+                    .read(cx)
+                    .selected_index(cx)
+                    .and_then(|index| self.queue.read(cx).destinations().get(index.row).cloned())
+            });
+        let container_index = self
+            .container
+            .read(cx)
+            .selected_index(cx)
+            .and_then(|index| Container::VIDEO.get(index.row).copied())
+            .map(|container| container.index());
+        let audio_container_index = self
+            .audio_container
+            .read(cx)
+            .selected_index(cx)
+            .and_then(|index| Container::AUDIO.get(index.row).copied())
+            .map(|container| container.index());
+        QuickDownloadSettings {
+            url: self.url_input.read(cx).value().to_string(),
+            destination,
+            quality_index: Some(self.selected_quality(cx).index()),
+            audio_index: Some(self.selected_audio(cx).index()),
+            container_index,
+            video_codec_preset_index: self
+                .video_codec
+                .read(cx)
+                .selected_index(cx)
+                .map(|index| index.row),
+            audio_container_index,
+            audio_codec_preset_index: self
+                .audio_codec
+                .read(cx)
+                .selected_index(cx)
+                .map(|index| index.row),
+            details_open: Some(self.details_open),
+        }
+    }
+
+    /// 保存されていた入力・選択値を復元する。保存値が無い項目はダウンロード初期値を使う。
+    pub(crate) fn restore_saved(
+        &mut self,
+        saved: &QuickDownloadSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = *self.queue.read(cx).settings();
+        self.default_quality = settings.quality();
+        self.default_audio = settings.audio();
+        self.default_container = settings.container();
+        self.default_audio_container = settings.audio_container();
+
+        self.url_input.update(cx, |state, cx| {
+            state.set_value(saved.url.clone(), window, cx)
+        });
+
+        let destinations = self.queue.read(cx).destinations().to_vec();
+        let destination_index = saved
+            .destination
+            .as_ref()
+            .and_then(|destination| destinations.iter().position(|item| item == destination))
+            .unwrap_or(0);
+        let destination_labels: Vec<SharedString> =
+            destinations.iter().map(SharedString::from).collect();
+        self.destination.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(destination_labels), window, cx);
+            state.set_selected_index(Some(IndexPath::new(destination_index)), window, cx);
+        });
+
+        let quality = saved
+            .quality_index
+            .map(Quality::from_index)
+            .unwrap_or(settings.quality());
+        self.quality.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(quality.index())), window, cx);
+        });
+        let audio = saved
+            .audio_index
+            .map(AudioQuality::from_index)
+            .unwrap_or(settings.audio());
+        self.audio.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(audio.index())), window, cx);
+        });
+        let container = saved
+            .container_index
+            .map(Container::from_index)
+            .unwrap_or(settings.container());
+        let container_row = container_index(&Container::VIDEO, container, DEFAULT_CONTAINER);
+        let container_labels: Vec<&'static str> = Container::VIDEO
+            .iter()
+            .map(|item| t(item.label()))
+            .collect();
+        self.container.update(cx, |state, cx| {
+            state.set_items(container_labels, window, cx);
+            state.set_selected_index(Some(IndexPath::new(container_row)), window, cx);
+        });
+        let video_preset = saved
+            .video_codec_preset_index
+            .map(VideoCodecPreset::from_index)
+            .unwrap_or_else(|| VideoCodecPreset::from_index(settings.video_codec_preset_index()));
+        self.video_codec.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(video_preset.index())), window, cx);
+        });
+        let audio_container = saved
+            .audio_container_index
+            .map(audio_container_from_index)
+            .unwrap_or(settings.audio_container());
+        self.audio_container.update(cx, |state, cx| {
+            state.set_selected_index(
+                Some(IndexPath::new(container_index(
+                    &Container::AUDIO,
+                    audio_container,
+                    DEFAULT_AUDIO_CONTAINER,
+                ))),
+                window,
+                cx,
+            );
+        });
+        let audio_preset = saved
+            .audio_codec_preset_index
+            .map(AudioCodecPreset::from_index)
+            .unwrap_or_else(|| AudioCodecPreset::from_index(settings.audio_codec_preset_index()));
+        self.audio_codec.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(audio_preset.index())), window, cx);
+        });
+        self.details_open = saved.details_open.unwrap_or(true);
+        self.suppress_changed = false;
         cx.notify();
     }
 
@@ -267,6 +417,7 @@ impl QuickDownloadView {
                     this.validation_error = None;
                     this.action_error = None;
                     this.error_expanded = false;
+                    this.emit_changed(cx);
                     cx.notify();
                 }
             });
@@ -283,6 +434,61 @@ impl QuickDownloadView {
                     .find(|quality| t(quality.label()) == *label)
                     .unwrap_or(DEFAULT_QUALITY);
                 this.sync_container(quality, window, cx);
+                this.emit_changed(cx);
+            },
+        );
+        let destination_subscription = cx.subscribe_in(
+            &destination,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
+            },
+        );
+        let audio_subscription = cx.subscribe_in(
+            &audio,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
+            },
+        );
+        let container_subscription = cx.subscribe_in(
+            &container,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
+            },
+        );
+        let video_codec_subscription = cx.subscribe_in(
+            &video_codec,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
+            },
+        );
+        let audio_container_subscription = cx.subscribe_in(
+            &audio_container,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
+            },
+        );
+        let audio_codec_subscription = cx.subscribe_in(
+            &audio_codec,
+            window,
+            |this, _, event: &SelectEvent<Vec<&'static str>>, _, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    this.emit_changed(cx);
+                }
             },
         );
         let defaults_subscription = cx.subscribe_in(
@@ -319,7 +525,8 @@ impl QuickDownloadView {
             default_audio,
             default_container: settings_container,
             default_audio_container: settings_snapshot.audio_container(),
-            details_open: false,
+            details_open: true,
+            suppress_changed: true,
             error_expanded: false,
             job_id: None,
             validation_error: None,
@@ -331,6 +538,12 @@ impl QuickDownloadView {
                 update_subscription,
                 input_subscription,
                 quality_subscription,
+                destination_subscription,
+                audio_subscription,
+                container_subscription,
+                video_codec_subscription,
+                audio_container_subscription,
+                audio_codec_subscription,
                 defaults_subscription,
             ],
         }
@@ -372,6 +585,11 @@ impl QuickDownloadView {
             .iter()
             .map(SharedString::from)
             .collect();
+        let before = self
+            .destination
+            .read(cx)
+            .selected_value()
+            .map(|value| value.to_string());
         let selected = self
             .destination
             .read(cx)
@@ -379,10 +597,14 @@ impl QuickDownloadView {
             .cloned()
             .and_then(|selected| labels.iter().position(|label| *label == selected))
             .unwrap_or(0);
+        let after = labels.get(selected).map(|value| value.to_string());
         self.destination.update(cx, |state, cx| {
             state.set_items(SearchableVec::new(labels), window, cx);
             state.set_selected_index(Some(IndexPath::new(selected)), window, cx);
         });
+        if before.is_some() && before != after {
+            self.emit_changed(cx);
+        }
     }
 
     fn current_job(&self, cx: &Context<Self>) -> Option<QueueItem> {
@@ -713,6 +935,7 @@ impl QuickDownloadView {
                 state.set_selected_index(Some(IndexPath::new(quality.index())), window, cx);
             });
             self.sync_container(quality, window, cx);
+            self.emit_changed(cx);
         }
     }
 
@@ -728,6 +951,7 @@ impl QuickDownloadView {
             self.audio.update(cx, |state, cx| {
                 state.set_selected_index(Some(IndexPath::new(audio.index())), window, cx);
             });
+            self.emit_changed(cx);
         }
     }
 
@@ -748,6 +972,7 @@ impl QuickDownloadView {
                 window,
                 cx,
             );
+            self.emit_changed(cx);
         }
     }
 
@@ -772,6 +997,7 @@ impl QuickDownloadView {
                     cx,
                 );
             });
+            self.emit_changed(cx);
         }
     }
 
@@ -805,10 +1031,10 @@ impl QuickDownloadView {
     ) {
         let _ = quality;
         let options = Container::VIDEO;
-        let selected = options
-            .iter()
-            .position(|container| *container == selected)
-            .unwrap_or(0);
+        // 「映像なし」のとき解決される音声用コンテナでは、映像コンテナの選択を上書きしない。
+        let Some(selected) = options.iter().position(|container| *container == selected) else {
+            return;
+        };
         let labels: Vec<&'static str> = options
             .iter()
             .map(|container| t(container.label()))
@@ -831,7 +1057,8 @@ impl QuickDownloadView {
                 ItemStatus::Queued | ItemStatus::Failed | ItemStatus::Paused
             ) && item.url().as_ref() == input_url.trim()
         });
-        let settings_disabled = busy || retrying_same_url;
+        // 保存値の復元が終わるまでは入力を受け付けない（復元で入力が消えるのを防ぐ）。
+        let settings_disabled = busy || retrying_same_url || self.suppress_changed;
         let other_running = !busy && self.queue.read(cx).active_item().is_some();
         let action = self.action(cx);
         let validation_error = self.validation_error;
@@ -876,7 +1103,7 @@ impl QuickDownloadView {
                                     .aria_label(t("動画URL"))
                                     .content_type(InputContentType::Url)
                                     .w_full()
-                                    .disabled(busy),
+                                    .disabled(settings_disabled),
                             )
                             .when_some(validation_error, |this, error| {
                                 this.child(
@@ -935,6 +1162,7 @@ impl QuickDownloadView {
                             .disabled(settings_disabled)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.details_open = !this.details_open;
+                                this.emit_changed(cx);
                                 cx.notify();
                             })),
                     )

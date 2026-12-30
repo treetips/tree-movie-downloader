@@ -44,7 +44,7 @@ use crate::domain::download::{
     ItemStatus, Quality, VideoCodecPreset, audio_priority_label, container_index, is_http_url,
     video_priority_label,
 };
-use crate::domain::settings::{WallpaperSource, WindowSize};
+use crate::domain::settings::{QuickDownloadSettings, WallpaperSource, WindowSize};
 use crate::presentation::app_view_model::{AppViewModel, Page};
 use crate::presentation::codec_editor::{CodecPriorityEditor, render_codec_editor};
 use crate::presentation::download::download_manager::DownloadManager;
@@ -91,6 +91,7 @@ pub struct AppView {
     settings_save_sender: smol::channel::Sender<StagedSettings>,
     _settings_save_task: Task<()>,
     window_size_save_task: Option<Task<()>>,
+    quick_save_task: Option<Task<()>>,
     services: AppServices,
     session_save_sender: smol::channel::Sender<SessionSnapshot>,
     _session_save_task: Task<()>,
@@ -340,6 +341,12 @@ impl AppView {
                     QuickDownloadEvent::OpenSettings => {
                         this.open_settings_dialog(SettingsSection::General, window, cx);
                     }
+                    QuickDownloadEvent::Changed => {
+                        let saved = this
+                            .quick_download
+                            .update(cx, |view, cx| view.saved_settings(cx));
+                        this.persist_quick_download(saved, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -438,6 +445,7 @@ impl AppView {
             settings_save_sender,
             _settings_save_task: settings_save_task,
             window_size_save_task: None,
+            quick_save_task: None,
             session_save_sender,
             _session_save_task: session_save_task,
             add_dialog,
@@ -513,8 +521,11 @@ impl AppView {
             editor.priority = audio_priority;
             cx.notify();
         });
+        let quick_saved = data.settings.quick_download.clone();
         self.settings_data = Some(data);
         self.settings_ready = true;
+        self.quick_download
+            .update(cx, |view, cx| view.restore_saved(&quick_saved, window, cx));
         if !self.add_dialog_restored {
             self.sync_add_dialog_from_settings(window, cx);
         }
@@ -575,6 +586,71 @@ impl AppView {
             .cached()
             .unwrap_or_else(|| data.settings.clone());
         settings.window_size = Some(size);
+        let revision = self.services.settings.stage(&settings);
+        let _ = self
+            .settings_save_sender
+            .try_send(StagedSettings { settings, revision });
+    }
+
+    fn persist_quick_download(&mut self, saved: QuickDownloadSettings, cx: &mut Context<Self>) {
+        if let Some(data) = self.settings_data.as_mut() {
+            if data.settings.quick_download == saved {
+                return;
+            }
+            data.settings.quick_download = saved.clone();
+        } else if self
+            .services
+            .settings
+            .cached()
+            .is_some_and(|settings| settings.quick_download == saved)
+        {
+            return;
+        }
+        if let Some(page) = self.settings_page.as_ref() {
+            page.update(cx, |page, _| page.set_quick_download(saved.clone()));
+        }
+        let Some(mut settings) = self.services.settings.cached().or_else(|| {
+            self.settings_data
+                .as_ref()
+                .map(|data| data.settings.clone())
+        }) else {
+            return;
+        };
+        settings.quick_download = saved;
+        let _ = self.services.settings.stage(&settings);
+
+        self.quick_save_task = None;
+        let view = cx.entity().downgrade();
+        self.quick_save_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = view.update(cx, |view, cx| view.queue_quick_save(cx));
+        }));
+    }
+
+    fn queue_quick_save(&mut self, _cx: &mut Context<Self>) {
+        let saved = self
+            .settings_data
+            .as_ref()
+            .map(|data| data.settings.quick_download.clone())
+            .or_else(|| {
+                self.services
+                    .settings
+                    .cached()
+                    .map(|settings| settings.quick_download)
+            });
+        let Some(saved) = saved else {
+            return;
+        };
+        let Some(mut settings) = self.services.settings.cached().or_else(|| {
+            self.settings_data
+                .as_ref()
+                .map(|data| data.settings.clone())
+        }) else {
+            return;
+        };
+        settings.quick_download = saved;
         let revision = self.services.settings.stage(&settings);
         let _ = self
             .settings_save_sender
