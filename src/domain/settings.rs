@@ -303,6 +303,22 @@ fn default_audio_codec_priority() -> Vec<usize> {
     (0..7).collect()
 }
 
+/// かんたんダウンロード画面の前回の入力・選択値。
+/// 項目が無い場合はダウンロード初期値を使う。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickDownloadSettings {
+    pub url: String,
+    pub destination: Option<String>,
+    pub quality_index: Option<usize>,
+    pub audio_index: Option<usize>,
+    pub container_index: Option<usize>,
+    pub video_codec_preset_index: Option<usize>,
+    pub audio_container_index: Option<usize>,
+    pub audio_codec_preset_index: Option<usize>,
+    pub details_open: Option<bool>,
+}
+
 /// 前回表示していたウィンドウのサイズ。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSize {
@@ -384,6 +400,7 @@ pub struct AppSettings {
     pub retries: usize,
     pub cookies_from_browser: CookieBrowser,
     pub window_size: Option<WindowSize>,
+    pub quick_download: QuickDownloadSettings,
 }
 
 impl Default for AppSettings {
@@ -421,6 +438,7 @@ impl Default for AppSettings {
             retries: 3,
             cookies_from_browser: CookieBrowser::None,
             window_size: None,
+            quick_download: QuickDownloadSettings::default(),
         }
     }
 }
@@ -522,6 +540,31 @@ mod tests {
                 height: 900.0,
             })
         );
+    }
+
+    #[test]
+    fn quick_download_settings_round_trip_and_missing_defaults() {
+        let settings = AppSettings {
+            quick_download: QuickDownloadSettings {
+                url: "https://example.com/video".into(),
+                destination: Some("/tmp/destination".into()),
+                quality_index: Some(2),
+                audio_index: Some(1),
+                container_index: Some(1),
+                video_codec_preset_index: Some(2),
+                audio_container_index: Some(3),
+                audio_codec_preset_index: Some(4),
+                details_open: Some(false),
+            },
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string(&settings).expect("serialize settings");
+        let restored: AppSettings = serde_json::from_str(&json).expect("deserialize settings");
+        assert_eq!(restored.quick_download, settings.quick_download);
+
+        let missing: AppSettings =
+            serde_json::from_str("{}").expect("deserialize settings without quick download");
+        assert_eq!(missing.quick_download, QuickDownloadSettings::default());
     }
 
     #[test]
